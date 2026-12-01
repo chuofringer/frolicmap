@@ -160,7 +160,7 @@ export function cityFallbackHtml({ metro, categoryLinks = [], nearbyMetros = [],
     .map((m) => `<li><a href="${prefix}/cities/${esc(m.slug)}">${esc(loc ? loc.metroName(m) : m.label)}</a></li>`)
     .join('\n')
 
-  return `<div style="max-width:64rem;margin:0 auto;padding:2rem 1.25rem;` +
+  return `<div class="crawler-fallback" style="max-width:64rem;margin:0 auto;padding:2rem 1.25rem;` +
     `font:16px/1.55 system-ui,-apple-system,'Segoe UI',sans-serif;color:#1f2937">
   <nav style="font-size:.875rem;color:#6b7280;margin-bottom:1rem">` +
     `<a href="${prefix}/" style="color:#0369a1">${tx ? esc(tx('home')) : 'frolicmap'}</a> › ` +
