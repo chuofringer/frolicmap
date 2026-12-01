@@ -222,7 +222,11 @@ export function renderCityShell({
   html = replaceTagContent(html, 'property="og:description"', 'content', description)
   html = replaceTagContent(html, 'property="og:url"', 'content', url)
   const socialImage = metroSocialImageUrl(metro)
-  const socialImageAlt = metroSocialImageAlt(metro)
+  // zh pages get the localized city alt (Chinese metro name); English keeps
+  // the image-describing alt from socialImages.mjs.
+  const socialImageAlt = loc
+    ? loc.t('cityImageAlt', { city: name, categories: loc.legend })
+    : metroSocialImageAlt(metro)
   html = replaceTagContent(html, 'property="og:image"', 'content', socialImage)
   html = replaceTagContent(
     html, 'property="og:image:alt"', 'content', socialImageAlt,
