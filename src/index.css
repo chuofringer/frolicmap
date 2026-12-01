@@ -60,3 +60,12 @@ body {
     margin-bottom: 64px;
   }
 }
+
+/* Crawler fallback: hidden once JS is running. The static markup only exists
+   for crawlers (and the flash before React mounts), so hide it as soon as the
+   boot script tags <html> with `js`. `/cities` (the index page) and the
+   root page carry no `.crawler-fallback`, so this rule can't nuke anything
+   else. */
+html.js .crawler-fallback {
+  display: none;
+}

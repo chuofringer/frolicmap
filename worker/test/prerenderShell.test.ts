@@ -145,6 +145,16 @@ describe('renderCityShell', () => {
     expect(page.html).toContain('href="/cities"')
   })
 
+  it('wraps the crawler fallback in a classed element so JS can hide it', () => {
+    // The flash fix (#30): the boot script adds `js` to <html> before first
+    // paint and index.css hides `.crawler-fallback` under it — so the static
+    // markup never shows to a JS-enabled visitor. Crawlers (no JS) still see it.
+    const html = page.html
+    expect(html).toContain('class="crawler-fallback"')
+    expect(html.match(/class="crawler-fallback"/g)).toHaveLength(1) // one wrapper, not several
+    expect(html).toMatch(/<div id="root"><div class="crawler-fallback"/)
+  })
+
   it('links live categories as ?cat= deep links using DB values, not URL slugs', () => {
     // paths carry search-term slugs, query params carry internal vocabulary.
     expect(page.html).toContain('href="/cities/seattle?cat=park"')

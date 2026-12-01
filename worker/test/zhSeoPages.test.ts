@@ -102,6 +102,10 @@ describe('zh city page', () => {
     expect(page.html).not.toContain('href="/cities')
   })
 
+  it('wraps the fallback in the classed element (same flash fix as English)', () => {
+    expect(page.html).toMatch(/<div id="root"><div class="crawler-fallback"/)
+  })
+
   it('carries reciprocal hreflang', () => {
     expect(page.html).toContain('hreflang="en" href="https://frolicmap.app/cities/seattle"')
     expect(page.html).toContain('hreflang="zh-Hans" href="https://frolicmap.app/zh/cities/seattle"')
