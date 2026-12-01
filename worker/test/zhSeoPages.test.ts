@@ -80,6 +80,12 @@ describe('zh city page', () => {
     }
   })
 
+  it('localizes og:image:alt / twitter:image:alt with the Chinese metro name', () => {
+    const alt = 'frolicmap，帮你找到西雅图亲子好去处的免费网页应用'
+    expect(page.html).toContain(`property="og:image:alt" content="${alt}"`)
+    expect(page.html).toContain(`name="twitter:image:alt" content="${alt}"`)
+  })
+
   it('keeps the shortened legend in an H2', () => {
     expect(page.html).toMatch(/<h2[^>]*>西雅图的游乐场、公园、图书馆、博物馆、水族馆和动物园、海滩、戏水、徒步和露营地<\/h2>/)
   })

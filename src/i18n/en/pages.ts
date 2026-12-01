@@ -38,7 +38,7 @@ export const pages = {
     cityLegendHeading: '{{categories}} in {{city}}',
     breadcrumbHome: 'Home',
     cityKeywords: 'kids activities {{city}}, things to do with kids {{city}}, family activities {{city}}',
-    cityImageAlt: '{{city}} kids activities map on frolicmap.app — {{categories}}.',
+    citySocialImageAlt: 'frolicmap, a family-friendly web app for finding kid-friendly places in {{city}}',
     loadingMap: 'Loading the interactive map…',
     nearbyHeading: 'Nearby cities',
     browseAll: 'Browse all cities →',

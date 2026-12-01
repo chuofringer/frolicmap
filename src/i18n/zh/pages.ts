@@ -25,7 +25,7 @@ export const pages: Translation['pages'] = {
     cityLegendHeading: '{{city}}的{{categories}}',
     breadcrumbHome: '首页',
     cityKeywords: '{{city}}亲子活动, {{city}}带孩子去哪玩, {{city}}亲子游, 周末亲子活动, 免费亲子活动',
-    cityImageAlt: 'frolicmap.app 上的{{city}}亲子活动地图——{{categories}}。',
+    citySocialImageAlt: 'frolicmap，帮你找到{{city}}亲子好去处的免费网页应用',
     loadingMap: '正在加载互动地图…',
     nearbyHeading: '附近城市',
     browseAll: '浏览全部城市 →',
