@@ -12,9 +12,11 @@ document.documentElement.classList.add('js')
 // don't get a light flash on reload. Keep in sync with the `theme: 'dark'`
 // entries in src/config/mapStyle.ts — a test in shared/__tests__/bootShell.test.ts
 // enforces that. Unknown ids fall through to light (main.tsx resolves the same way).
-try {
-  var basemap = localStorage.getItem('frolicmap.basemap')
-  if (basemap === 'dark' || basemap === 'satellite') {
-    document.documentElement.classList.add('dark')
-  }
-} catch { /* localStorage unavailable (private mode) — default light theme */ }
+{
+  try {
+    const basemap = localStorage.getItem('frolicmap.basemap')
+    if (basemap === 'dark' || basemap === 'satellite') {
+      document.documentElement.classList.add('dark')
+    }
+  } catch { /* localStorage unavailable (private mode) — default light theme */ }
+}
