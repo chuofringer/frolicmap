@@ -27,8 +27,9 @@
 
 import { renderMapCard, CATEGORY_MIN_PLACES, DATA_ATTRIBUTION_HTML, legalLinksHtml } from './seoPages.mjs'
 import { escapeHtml as esc } from './htmlEscape.mjs'
-import { hreflangLinks, EN_LEGEND_PROSE } from './localeCopy.mjs'
-import { metroSocialImageAlt, metroSocialImageUrl } from './socialImages.mjs'
+import { hreflangLinks, EN_LEGEND_PROSE, interpolate } from './localeCopy.mjs'
+import { metroSocialImageUrl } from './socialImages.mjs'
+import { pages as enPages } from '../../../src/i18n/en/pages.ts'
 
 const SITE = 'https://frolicmap.app'
 
@@ -222,11 +223,11 @@ export function renderCityShell({
   html = replaceTagContent(html, 'property="og:description"', 'content', description)
   html = replaceTagContent(html, 'property="og:url"', 'content', url)
   const socialImage = metroSocialImageUrl(metro)
-  // zh pages get the localized city alt (Chinese metro name); English keeps
-  // the image-describing alt from socialImages.mjs.
+  // Both locales describe the generated card; the zh variant comes from the
+  // SPA's own locale slice (Chinese metro name).
   const socialImageAlt = loc
-    ? loc.t('cityImageAlt', { city: name, categories: loc.legend })
-    : metroSocialImageAlt(metro)
+    ? loc.t('citySocialImageAlt', { city: name })
+    : interpolate(enPages.citySeo.citySocialImageAlt, { city: name })
   html = replaceTagContent(html, 'property="og:image"', 'content', socialImage)
   html = replaceTagContent(
     html, 'property="og:image:alt"', 'content', socialImageAlt,

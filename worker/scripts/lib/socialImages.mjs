@@ -16,6 +16,3 @@ export function metroSocialImageUrl(metro) {
   return `${SITE}${metroSocialImagePath(metro)}`
 }
 
-export function metroSocialImageAlt(metro) {
-  return `frolicmap, a family-friendly web app for finding kid-friendly places in ${metro.label}`
-}

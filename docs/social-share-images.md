@@ -6,6 +6,15 @@ text run with the same bundled DejaVu Sans font used by the renderer, then
 fails before writing files when text leaves its parent, leaves the canvas, has
 less than 4.5:1 contrast, or produces a PNG of 300,000 bytes or more.
 
+## Old card URLs
+
+`/og/frolicmap-nyc-2026-10.png` and `/og-image.png` were retired when the
+per-metro cards shipped. Every link shared before then still points at them,
+and with the files gone the SPA fallback would serve `index.html` with a 200,
+so shared posts would show a broken card. `public/_redirects` keeps them
+resolving with a 301 to `/og/frolicmap-home.png`. Do not remove those rules;
+`shared/__tests__/socialCardRedirects.test.ts` enforces them.
+
 ## Rules and sources
 
 - **Metadata:** use absolute `og:image` and `twitter:image` URLs. Declare the
