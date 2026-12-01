@@ -15,6 +15,8 @@ const root = path.resolve(__dirname, '../..')
 const BOOT_JS = readFileSync(path.join(root, 'public/boot.js'), 'utf8')
 const INDEX_HTML = readFileSync(path.join(root, 'index.html'), 'utf8')
 const INDEX_CSS = readFileSync(path.join(root, 'src/index.css'), 'utf8')
+const BOOT_HEADERS = readFileSync(path.join(root, 'public/_headers'), 'utf8')
+const MAP_STYLE = readFileSync(path.join(root, 'src/config/mapStyle.ts'), 'utf8')
 
 describe('boot shell (#30)', () => {
   it('boot.js adds the js class to <html>', () => {
@@ -28,8 +30,26 @@ describe('boot shell (#30)', () => {
     expect(head).not.toMatch(/<script[^>]*(defer|async)[^>]*src="\/boot\.js"/)
   })
 
-  it('index.html carries a static background so the blank map reload does not flash white', () => {
-    expect(INDEX_HTML).toContain('<style>html,body{background:#fafafa}')
+  it('boot.js applies the dark class for dark-theme basemaps before first paint', () => {
+    expect(BOOT_JS).toMatch(/classList\.add\('dark'\)/)
+    expect(BOOT_JS).toMatch(/localStorage\.getItem\('frolicmap\.basemap'\)/)
+    expect(BOOT_JS).toMatch(/try\s*\{/)
+  })
+
+  it('boot.js dark list matches the `theme: \'dark\'` entries in mapStyle.ts', () => {
+    const darkIds = [...MAP_STYLE.matchAll(/id:\s*'([^']+)'[^}]*?theme:\s*'dark'/g)].map((m) => m[1])
+    expect(darkIds.length).toBeGreaterThan(0)
+    // boot.js is a static file with no imports; extract the ids it checks.
+    const bootDarkIds = [...BOOT_JS.matchAll(/basemap === '([^']+)'/g)].map((m) => m[1])
+    expect(bootDarkIds.sort()).toEqual(darkIds.sort())
+  })
+
+  it('index.html carries no inline <style> for the background — boot.js owns first-paint theming', () => {
+    expect(INDEX_HTML).not.toContain('<style>')
+  })
+
+  it('public/_headers sets a short Cache-Control on /boot.js', () => {
+    expect(BOOT_HEADERS).toMatch(/\/boot\.js\s*\n\s*Cache-Control:\s*public,\s*max-age=3600/)
   })
 
   it('index.css hides .crawler-fallback once the js class is present', () => {
