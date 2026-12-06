@@ -21,6 +21,11 @@ updates:
     groups:
       npm-worker:
         patterns: ["*"]
+    # @cloudflare/vitest-pool-workers peers on vitest ^4; bump vitest's major
+    # by hand once the pool supports the next one.
+    ignore:
+      - dependency-name: "vitest"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
