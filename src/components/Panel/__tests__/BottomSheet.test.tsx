@@ -156,3 +156,26 @@ describe('BottomSheet a11y contract', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
+
+describe('BottomSheet focus', () => {
+  it('focuses the sheet once the place data loads (shared-link case)', () => {
+    holder.data = null
+    const { rerender, getByRole } = render(<BottomSheet />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    holder.data = makeDetailData()
+    rerender(<BottomSheet />)
+    expect(document.activeElement).toBe(getByRole('dialog'))
+  })
+
+  it('returns focus to the element that opened the sheet on close', () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'trigger'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const { unmount } = render(<BottomSheet />)
+    expect(document.activeElement).toBe(screen.getByRole('dialog'))
+    unmount()
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+  })
+})

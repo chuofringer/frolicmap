@@ -39,10 +39,29 @@ export function DetailPanel() {
     return () => cancelAnimationFrame(r)
   }, [])
 
-  // Move focus to the panel on open (a11y entry point) — mirrors MetroPicker.
-  // DetailOverlay keys this component on the selected id, so a sibling switch
-  // remounts it and resets scroll/menu/copied without an id-change effect.
-  useEffect(() => { panelRef.current?.focus() }, [])
+  // Focus the panel once its content is actually rendered — the component
+  // returns null until the place data has loaded (e.g. a ?item= deep link
+  // whose detail fetch is still in flight), so focusing on mount is a no-op
+  // in that case. DetailOverlay keys this component on the selected id, so a
+  // sibling switch remounts it and resets scroll/menu/copied.
+  // Only the first render with data captures the trigger — d's identity can
+  // change later (e.g. hours resolving) and must not re-focus mid-interaction.
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!d || focused.current) return
+    focused.current = true
+    triggerRef.current = document.activeElement as HTMLElement | null
+    panelRef.current?.focus()
+  }, [d])
+
+  // Return focus to whatever opened the panel when it closes.
+  useEffect(() => {
+    return () => {
+      const t = triggerRef.current
+      if (t && document.contains(t)) t.focus()
+    }
+  }, [])
 
   // ESC closes the panel.
   useEffect(() => {

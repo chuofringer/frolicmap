@@ -167,3 +167,28 @@ describe('DetailPanel', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 })
+
+describe('DetailPanel focus', () => {
+  it('focuses the panel once the place data loads (shared-link case)', () => {
+    holder.data = null
+    const { rerender, getByRole } = render(<DetailPanel />)
+    // Data still loading → nothing renders, no focus to give.
+    expect(screen.queryByRole('dialog')).toBeNull()
+    holder.data = makeDetailData()
+    rerender(<DetailPanel />)
+    const dialog = getByRole('dialog')
+    expect(document.activeElement).toBe(dialog)
+  })
+
+  it('returns focus to the element that opened the panel on close', () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'trigger'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const { unmount } = render(<DetailPanel />)
+    expect(document.activeElement).toBe(screen.getByRole('dialog'))
+    unmount()
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+  })
+})
