@@ -68,3 +68,11 @@ describe('matchesActivity (issue #212)', () => {
     expect(matchesActivity(item({}), 'xyzzy', label)).toBe(false)
   })
 })
+
+describe('matchesActivity — prototype-key tokens (issue #51)', () => {
+  it('"constructor" does not match every item', () => {
+    expect(matchesActivity(item({ category: 'playground' }), 'constructor', label)).toBe(false)
+    expect(matchesActivity(item({ category: 'park' }), 'constructor', label)).toBe(false)
+    expect(matchesActivity(item({ category: 'museum' }), 'toString', label)).toBe(false)
+  })
+})

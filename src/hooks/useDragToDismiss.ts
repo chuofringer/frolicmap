@@ -42,6 +42,16 @@ export function useDragToDismiss(onDismiss: () => void, threshold = 100) {
     if (dismissed) onDismiss()
   }
 
+  // Pointer cancels (system gesture, interrupted touch) are not a release:
+  // snap back to rest instead of dismissing on a half-finished drag.
+  const cancel = () => {
+    if (startY.current == null) return
+    startY.current = null
+    setDragging(false)
+    offsetRef.current = 0
+    setOffset(0)
+  }
+
   return {
     offset,
     dragging,
@@ -49,7 +59,7 @@ export function useDragToDismiss(onDismiss: () => void, threshold = 100) {
       onPointerDown,
       onPointerMove,
       onPointerUp: end,
-      onPointerCancel: end,
+      onPointerCancel: cancel,
     },
   }
 }

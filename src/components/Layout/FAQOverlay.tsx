@@ -78,7 +78,7 @@ function ContactSection() {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(t('faq.contactEmail')).then(() => {
+    navigator.clipboard?.writeText(t('faq.contactEmail')).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     }).catch(() => { /* clipboard denied — ignore */ })

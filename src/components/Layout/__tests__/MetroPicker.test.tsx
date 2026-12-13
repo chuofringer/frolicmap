@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { getMetro, type Metro } from '@shared/metros'
@@ -224,6 +224,22 @@ describe('MetroPicker geolocation', () => {
     expect(screen.getByText(/couldn’t match your location/)).toBeInTheDocument()
     // Dialog stays open so they can pick Bay or browse all cities.
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('ignores a late geolocation result after the picker was closed', () => {
+    holder.current = SEATTLE
+    let pending: PositionCallback | null = null
+    getCurrentPosition.mockImplementation((success: PositionCallback) => { pending = success })
+    renderPicker()
+    openPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Use my location' }))
+    // Close the panel before the pending result arrives.
+    fireEvent.click(screen.getByRole('button', { name: /Current city/ }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // Late result must neither navigate nor reopen the panel.
+    act(() => pending!({ coords: { latitude: 47.6, longitude: -122.33 } } as GeolocationPosition))
+    expect(navigate).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('shows a message and does not nag when permission is denied', () => {
