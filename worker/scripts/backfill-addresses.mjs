@@ -84,7 +84,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync } fr
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  cacheKey, formatAddress, buildUpdateStatement, chunk, assertInputRows,
+  cacheKey, buildUpdateStatement, chunk, assertInputRows, reverseGeocode,
 } from './lib/backfillAddresses.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -98,6 +98,8 @@ const NOMINATIM_URL = process.env.NOMINATIM_URL || 'https://nominatim.openstreet
 const USER_AGENT = 'frolicmap.app-address-backfill/1.0 (contact: frolicmap.official@gmail.com)'
 const MIN_INTERVAL_MS = 1100 // >= 1.1s between requests, single-threaded.
 const RETRY_BACKOFF_MS = 10_000
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const BATCH_SIZE = 500
 
 function parseArgs(argv) {
@@ -186,51 +188,6 @@ function loadCache() {
   return cache
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-/**
- * Reverse-geocode one coordinate.
- * Returns { ok: true, address } on a real response (even when the result has
- * no street — that's a genuine miss and IS cached), or { ok: false, transient }
- * on a temporary failure (network error / 429 / 5xx after retry) which must
- * NOT be cached, so a re-run retries it. Honours the usage policy: custom UA,
- * one retry on 429/5xx after a 10s backoff.
- */
-async function reverseGeocode(lat, lng) {
-  const url =
-    `${NOMINATIM_URL}?format=jsonv2&lat=${encodeURIComponent(lat)}` +
-    `&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let res
-    try {
-      res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept': 'application/json' } })
-    } catch (err) {
-      if (attempt === 0) { await sleep(RETRY_BACKOFF_MS); continue }
-      console.error(`  network error for ${lat},${lng}: ${err.message}`)
-      return { ok: false, transient: true }
-    }
-    if (res.status === 429 || res.status >= 500) {
-      if (attempt === 0) { await sleep(RETRY_BACKOFF_MS); continue }
-      console.error(`  ${res.status} for ${lat},${lng} after retry; skipping`)
-      return { ok: false, transient: true }
-    }
-    if (!res.ok) {
-      console.error(`  ${res.status} for ${lat},${lng}; skipping`)
-      // Any other HTTP error is treated as a genuine miss (e.g. unusable
-      // coordinate) — the response was real.
-      return { ok: true, address: null }
-    }
-    try {
-      const parsed = await res.json()
-      return { ok: true, address: parsed ? formatAddress(parsed) : null }
-    } catch {
-      console.error(`  non-JSON response for ${lat},${lng}; skipping (treated as transient)`)
-      return { ok: false, transient: true }
-    }
-  }
-  return { ok: false, transient: true }
-}
-
 function fmtDuration(ms) {
   const s = Math.round(ms / 1000)
   const h = Math.floor(s / 3600)
@@ -267,7 +224,7 @@ async function main() {
       // Rate-limit: ensure >= MIN_INTERVAL_MS since the last live request.
       const wait = MIN_INTERVAL_MS - (Date.now() - lastRequestAt)
       if (wait > 0) await sleep(wait)
-      const result = await reverseGeocode(row.lat, row.lng)
+      const result = await reverseGeocode(row.lat, row.lng, { userAgent: USER_AGENT, baseUrl: NOMINATIM_URL, retryBackoffMs: RETRY_BACKOFF_MS })
       lastRequestAt = Date.now()
       networkCalls++
       if (!result.ok) {

@@ -97,11 +97,11 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync } fr
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  parseOsmItemId, buildOverpassTagsQuery, resolveCommonsTitle, commonsImageInfoUrl,
-  parseCommonsPage, buildGuardedPhotoUpdate, isImageContentType, assertInputRows, chunk,
+  parseOsmItemId, resolveCommonsTitle,
+  buildGuardedPhotoUpdate, assertInputRows, chunk,
   parseAttributesPhotoCandidate,
+  fetchOverpassTagsBatch, resolveAndVerify,
 } from './lib/backfillPhotos.mjs'
-import { isAllowedPhotoUrl } from '../../shared/photoHost.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '../..')
@@ -188,105 +188,6 @@ function loadJsonlCache(cachePath) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/**
- * Fetch tags for one batch of OSM elements via Overpass. Returns a Map keyed by
- * "type-id", or null on a transient failure (network error / non-OK status) so
- * the caller can skip the whole batch WITHOUT caching null tags — a null tag
- * cache entry would make the batch look permanently missed on re-run.
- */
-async function fetchOverpassTagsBatch(elements) {
-  const query = buildOverpassTagsQuery(elements)
-  if (!query) return new Map()
-  let res
-  try {
-    res = await fetch(OVERPASS_URL, {
-      method: 'POST',
-      headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `data=${encodeURIComponent(query)}`,
-    })
-  } catch (err) {
-    console.error(`  Overpass network error: ${err.message}`)
-    return null
-  }
-  if (!res.ok) {
-    console.error(`  Overpass returned ${res.status}; skipping this batch`)
-    return null
-  }
-  let body
-  try {
-    body = await res.json()
-  } catch (err) {
-    console.error(`  Overpass returned non-JSON body: ${err.message}`)
-    return null
-  }
-  const out = new Map()
-  for (const el of body.elements ?? []) {
-    out.set(`${el.type}-${el.id}`, el.tags ?? {})
-  }
-  return out
-}
-
-/**
- * Look up + verify one Commons candidate.
- * Returns { ok: true, url, attribution } on success, or an { ok: false, ... }
- * tagged result:
- *   - transient: true / false — 429/5xx/network errors are transient (never
- *     written to the cache, so a re-run retries them); a genuinely missing
- *     file is not transient and IS cached as a miss
- *   - notAllowed: true — the resolved URL is off the allow-list; the URL is
- *     checked BEFORE it is fetched, so this never reaches the verify fetch
- */
-async function resolveAndVerify(candidate) {
-  let res
-  try {
-    res = await fetch(commonsImageInfoUrl(candidate.title), { headers: { 'User-Agent': USER_AGENT } })
-  } catch (err) {
-    console.error(`  Commons API network error for "${candidate.title}": ${err.message}`)
-    return { ok: false, transient: true }
-  }
-  if (!res.ok) {
-    const transient = res.status === 429 || res.status >= 500
-    console.error(`  Commons API returned ${res.status} for "${candidate.title}"; skipping`)
-    return { ok: false, transient }
-  }
-  let body
-  try {
-    body = await res.json()
-  } catch (err) {
-    console.error(`  Commons API returned non-JSON body for "${candidate.title}": ${err.message}`)
-    return { ok: false, transient: true }
-  }
-  const page = body?.query?.pages?.[0]
-  const parsed = parseCommonsPage(page)
-  if (!parsed) {
-    console.error(`  no usable imageinfo for "${candidate.title}"; skipping`)
-    return { ok: false, transient: false }
-  }
-
-  // The allow-list is checked BEFORE the URL is fetched: an untrusted host
-  // must never leak the viewer's request, and no verification fetch should
-  // happen for it.
-  if (!isAllowedPhotoUrl(parsed.url)) {
-    console.error(`  resolved URL "${parsed.url}" is not on the Wikimedia allow-list; skipping`)
-    return { ok: false, notAllowed: true }
-  }
-
-  // Verify the actual media URL is a live, fetchable image — never trust the
-  // API response alone.
-  let verifyRes
-  try {
-    verifyRes = await fetch(parsed.url, { headers: { 'User-Agent': USER_AGENT } })
-  } catch (err) {
-    console.error(`  verification network error for ${parsed.url}: ${err.message}`)
-    return { ok: false, transient: true }
-  }
-  if (verifyRes.status !== 200 || !isImageContentType(verifyRes.headers.get('content-type'))) {
-    console.error(`  verification failed for ${parsed.url} (status ${verifyRes.status}, content-type ${verifyRes.headers.get('content-type')}); skipping`)
-    return { ok: false, transient: false }
-  }
-  return { ok: true, url: parsed.url, attribution: parsed.attribution }
-}
-
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   mkdirSync(OUT_DIR, { recursive: true })
@@ -323,7 +224,7 @@ async function main() {
   for (const batch of batches) {
     const wait = OVERPASS_MIN_INTERVAL_MS - (Date.now() - lastOverpassAt)
     if (wait > 0) await sleep(wait)
-    const tagsByKey = await fetchOverpassTagsBatch(batch)
+    const tagsByKey = await fetchOverpassTagsBatch(batch, { userAgent: USER_AGENT, url: OVERPASS_URL })
     lastOverpassAt = Date.now()
     if (tagsByKey === null) {
       // Transient failure: skip every element in the batch WITHOUT writing a
@@ -379,7 +280,7 @@ async function main() {
     } else {
       const wait = COMMONS_MIN_INTERVAL_MS - (Date.now() - lastCommonsAt)
       if (wait > 0) await sleep(wait)
-      const result = await resolveAndVerify(candidate)
+      const result = await resolveAndVerify(candidate, { userAgent: USER_AGENT })
       lastCommonsAt = Date.now()
       if (result.ok) {
         commonsResult = { url: result.url, attribution: result.attribution }
