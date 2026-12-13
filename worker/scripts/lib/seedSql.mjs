@@ -12,7 +12,15 @@
 export const esc = (v) =>
   v === null || v === undefined ? 'NULL' : `'${String(v).replace(/'/g, "''")}'`
 
-export const num = (v) => (v === null || v === undefined ? 'NULL' : String(v))
+export const num = (v) => {
+  if (v === null || v === undefined) return 'NULL'
+  // NaN/Infinity would be written into the SQL as the literals `NaN`/`Infinity`,
+  // which SQLite stores as NULL (and lat/lng must never be NULL) — fail loudly instead.
+  if (typeof v === 'number' && !Number.isFinite(v)) {
+    throw new Error(`num(): non-finite numeric value cannot be written to SQL (${v})`)
+  }
+  return String(v)
+}
 
 /**
  * Column list shared by every importer: static-place columns only.

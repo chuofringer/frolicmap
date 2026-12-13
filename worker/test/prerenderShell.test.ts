@@ -261,3 +261,13 @@ describe('escaping', () => {
     expect(html).toContain('&lt;b&gt;Parks&lt;/b&gt;')
   })
 })
+
+describe('dollar-pattern safety', () => {
+  it('inserts a title containing $& literally rather than treating it as a pattern', () => {
+    const evil = { ...SEATTLE, label: 'Fee$& $`', slug: 'evil' }
+    const html = renderCityShell({ shell: REAL_SHELL, metro: evil }).html
+    expect(html).not.toMatch(/<title>[^<]*$&/) // $& is not the whole matched group
+    // The dollar-bearing label must be present, escaped, in the page (not dropped).
+    expect(html).toContain('Fee$&')
+  })
+})

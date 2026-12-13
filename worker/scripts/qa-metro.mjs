@@ -14,6 +14,7 @@
  * information for whoever signs.
  */
 
+import { formatWranglerError, withRetry } from './lib/wranglerExec.mjs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,12 +74,15 @@ Read-only. Exits non-zero when any metro fails, so it can gate a workflow.
 const args = parseArgs(process.argv.slice(2))
 
 function d1(sql) {
-  const res = spawnSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', 'frolicmap-prod', args.remote ? '--remote' : '--local', '--json', '--command', sql],
-    { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
-  )
-  if (res.status !== 0) throw new Error(`wrangler failed: ${(res.stderr || '').slice(0, 200)}`)
+  const res = withRetry(() => {
+    const r = spawnSync(
+      'npx',
+      ['wrangler', 'd1', 'execute', 'frolicmap-prod', args.remote ? '--remote' : '--local', '--json', '--command', sql],
+      { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
+    )
+    if (r.status !== 0) throw new Error(formatWranglerError(r.stderr, r.status))
+    return r
+  })
   const start = res.stdout.indexOf('[')
   if (start < 0) throw new Error('no JSON in wrangler output')
   return JSON.parse(res.stdout.slice(start))[0]?.results ?? []

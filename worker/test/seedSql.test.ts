@@ -126,3 +126,13 @@ describe('byte-budgeted chunking', () => {
       .toContain(`INSERT INTO items (${IMPORT_COLUMNS.join(',')}) VALUES`)
   })
 })
+
+describe('num() non-finite guard', () => {
+  it('rejects NaN and Infinity so they are not written as SQL', () => {
+    expect(() => num(NaN)).toThrow(/non-finite/)
+    expect(() => num(Infinity)).toThrow(/non-finite/)
+    expect(() => num(-Infinity)).toThrow(/non-finite/)
+    expect(num(0)).toBe('0')
+    expect(num(-122.4)).toBe('-122.4')
+  })
+})
