@@ -136,12 +136,18 @@ export class RateLimiterDO {
     return { success: true, remaining: Math.max(0, Math.round(limit - estimated - 1)), resetAt }
   }
 
-  /** Push the self-cleanup alarm out on every admitted request — a key still
-   *  seeing traffic never lets the alarm fire; one that goes quiet for
-   *  `CLEANUP_WINDOW_MULTIPLE` windows lets it fire and clears its own
-   *  storage, so idle (scope, subject) pairs don't accumulate state forever
-   *  without needing any external sweep job. */
+  /**
+   * Keep the self-cleanup alarm pushed out while the key is active — but only
+   * when it is actually close to firing. Setting an alarm costs a Durable
+   * Object state write on every admitted request, so we skip the call when an
+   * alarm is already scheduled beyond one window out. A key that goes quiet
+   * for `CLEANUP_WINDOW_MULTIPLE` windows never refreshes the alarm, so it
+   * fires and clears its own storage — idle (scope, subject) pairs don't
+   * accumulate state forever without any external sweep job.
+   */
   private async scheduleCleanup(now: number, windowMs: number): Promise<void> {
+    const existing = await this.storage.getAlarm()
+    if (existing !== null && existing > now + windowMs) return
     await this.storage.setAlarm(now + windowMs * CLEANUP_WINDOW_MULTIPLE)
   }
 

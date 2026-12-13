@@ -778,3 +778,31 @@ describe('removed surfaces stay removed', () => {
     ])
   })
 })
+
+describe('worker hardening — error responses carry no-store', () => {
+  it('item 404 has no-store', async () => {
+    const res = await SELF.fetch('https://example.com/api/items/definitely-missing', {
+      headers: { 'cf-connecting-ip': '10.99.0.1', ...(await authHeaders()) },
+    })
+    expect(res.status).toBe(404)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('tile 400 has no-store', async () => {
+    const res = await SELF.fetch('https://example.com/api/tiles/99/5/5', {
+      headers: { 'cf-connecting-ip': '10.99.0.2', ...(await authHeaders()) },
+    })
+    expect(res.status).toBe(400)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('unknown route returns a JSON 404 with no-store', async () => {
+    const res = await SELF.fetch('https://example.com/api/does-not-exist', {
+      headers: { 'cf-connecting-ip': '10.99.0.3', ...(await authHeaders()) },
+    })
+    expect(res.status).toBe(404)
+    expect(res.headers.get('content-type')).toContain('application/json')
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({ error: 'not found' })
+  })
+})
