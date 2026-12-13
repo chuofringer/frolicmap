@@ -28,11 +28,13 @@ declare const self: ServiceWorkerGlobalScope
 self.skipWaiting()
 clientsClaim()
 
+// Network-first navigations are registered BEFORE the precache: Workbox
+// matches routes in registration order, and precacheAndRoute maps `/` to the
+// cached index.html — it must not shadow the network-first rule (otherwise a
+// returning visitor always gets the previous shell first).
 // The manifest vite-plugin-pwa injects here already excludes the MapLibre
 // chunk (see `injectManifest.globIgnores` in `vite.config.ts`); MapLibre gets
 // its own cache-first route below.
-precacheAndRoute(self.__WB_MANIFEST)
-
 const NAV_CACHE = 'frolicmap-app-shell'
 const MAPLIBRE_CACHE = 'frolicmap-maplibre-chunk'
 const BASEMAP_CACHE = 'frolicmap-basemap-cdn'
@@ -49,7 +51,12 @@ registerRoute(
   new NetworkFirst({
     cacheName: NAV_CACHE,
     networkTimeoutSeconds: 3,
-    plugins: [new CacheableResponsePlugin({ statuses: [200] })],
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [200] }),
+      // Bounded staleness: the app shell is small and re-synced every visit,
+      // so a few days is plenty — and it must not accumulate forever.
+      new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 7 * 24 * 60 * 60 }),
+    ],
   }),
 )
 
@@ -94,3 +101,9 @@ registerRoute(
     ],
   }),
 )
+
+// Precache last: every explicit route above wins, so `/` navigations hit the
+// network-first rule even though `precacheAndRoute` maps `/` to the cached
+// index.html (the ticket's fix). Precaching still gives the app its
+// offline shell for non-navigation requests when the network is unreachable.
+precacheAndRoute(self.__WB_MANIFEST)

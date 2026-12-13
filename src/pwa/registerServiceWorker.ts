@@ -22,6 +22,8 @@
  *    reload-looping.
  */
 
+import { purgeFrolicmapCaches } from './purgeCaches'
+
 const CHUNK_RELOAD_FLAG = 'frolicmap.pwaChunkReload'
 
 function installChunkReloadHandler(): void {
@@ -59,8 +61,7 @@ async function unregisterAndPurge(): Promise<void> {
   const regs = await navigator.serviceWorker.getRegistrations()
   await Promise.all(regs.map((r) => r.unregister()))
   if ('caches' in window) {
-    const keys = await caches.keys()
-    await Promise.all(keys.filter((k) => k.startsWith('frolicmap-')).map((k) => caches.delete(k)))
+    await purgeFrolicmapCaches(caches).catch((err) => console.error('[pwa] cache purge failed', err))
   }
 }
 
