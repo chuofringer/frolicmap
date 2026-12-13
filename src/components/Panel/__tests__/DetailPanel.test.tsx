@@ -187,8 +187,44 @@ describe('DetailPanel focus', () => {
     trigger.focus()
     const { unmount } = render(<DetailPanel />)
     expect(document.activeElement).toBe(screen.getByRole('dialog'))
+    // A real close clears the store (setId(null)) before the surface goes away.
+    useMapStore.setState({ selectedId: null })
     unmount()
     expect(document.activeElement).toBe(trigger)
     trigger.remove()
+  })
+
+  it('does NOT restore focus to the trigger on a sibling switch (replaced by a new surface)', () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'trigger'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const { unmount } = render(<DetailPanel />)
+    expect(document.activeElement).toBe(screen.getByRole('dialog'))
+    // The user switches to another pin — selectedId changes and the surface is
+    // replaced (keyed by id), NOT closed. Focus must not yank back here.
+    useMapStore.setState({ selectedId: 'pg-2' })
+    unmount()
+    expect(document.activeElement).not.toBe(trigger)
+    trigger.remove()
+  })
+
+  it('does NOT restore focus when the user has moved focus elsewhere', () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'trigger'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const elsewhere = document.createElement('button')
+    elsewhere.textContent = 'elsewhere'
+    document.body.appendChild(elsewhere)
+    const { unmount } = render(<DetailPanel />)
+    // Simulate the user escaping the surface (it has no tab trap) — e.g. tabbing
+    // to the page — then closing. Focus must stay where the user put it.
+    elsewhere.focus()
+    useMapStore.setState({ selectedId: null })
+    unmount()
+    expect(document.activeElement).toBe(elsewhere)
+    trigger.remove()
+    elsewhere.remove()
   })
 })
