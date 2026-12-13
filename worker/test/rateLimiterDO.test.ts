@@ -18,10 +18,11 @@ function makeHarness() {
     doObj,
     currentAlarm: () => alarm,
     setAlarmDirectly: (t: number | null) => { alarm = t },
+    fireAlarm: () => doObj.alarm(),
   }
 }
 
-async function admit(doObj: RateLimiterDO, nowSecs = 0) {
+async function admit(doObj: RateLimiterDO) {
   const res = await doObj.fetch(
     new Request('http://do/limit', {
       method: 'POST',
@@ -33,6 +34,27 @@ async function admit(doObj: RateLimiterDO, nowSecs = 0) {
 }
 
 describe('RateLimiterDO — alarm scheduling', () => {
+  it('an alarm firing while the key is active must NOT clear its state', async () => {
+    const { doObj, fireAlarm } = makeHarness()
+    await admit(doObj)
+    // Simulate the stale-alarm scenario: alarm fires while this key is
+    // still being hit (it was scheduled far out and never refreshed).
+    await fireAlarm()
+    // State must survive — the fixed window must not reset early.
+    const r = await admit(doObj)
+    expect(r.success).toBe(true)
+    const res2 = await doObj.fetch(
+      new Request('http://do/limit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ limit: 2, windowMs: 60_000 }),
+      }),
+    )
+    const r2 = (await res2.json()) as { success: boolean }
+    // Second admits: 1 (first) + 1 (after fire) = 2, so the third must be denied.
+    expect(r2.success).toBe(false)
+  })
+
   it('sets the cleanup alarm on the first admitted request', async () => {
     const { doObj, currentAlarm } = makeHarness()
     const before = Date.now()
