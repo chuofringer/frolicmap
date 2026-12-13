@@ -33,6 +33,18 @@ vi.mock('@/hooks/useDistanceOrigin', () => ({
 vi.mock('@/hooks/useMetro', () => ({
   useMetro: () => ({ timezone: 'America/Los_Angeles' }),
 }))
+const filtersCalled = vi.hoisted(() => ({ n: 0 }))
+vi.mock('@/utils/filters', async (orig) => {
+  const actual = await orig<typeof import('@/utils/filters')>()
+  return {
+    ...actual,
+    applyFilters: (items: unknown, filters: unknown) => {
+      filtersCalled.n++
+      return actual.applyFilters(items as never, filters as never)
+    },
+  }
+})
+
 const trackGoal = vi.fn()
 vi.mock('@/utils/analytics', () => ({
   trackGoal: (n: string) => trackGoal(n),
@@ -44,6 +56,7 @@ const order = () => Array.from(document.querySelectorAll('[data-item-id]')).map(
 
 beforeEach(() => {
   trackGoal.mockClear()
+  filtersCalled.n = 0
   dataset = ITEMS
   useFiltersStore.getState().reset()
   // jsdom has no matchMedia → useIsDesktop() is false, i.e. these render as mobile.
@@ -56,6 +69,19 @@ describe('ListPanel', () => {
     useMapStore.setState({ viewMode: 'map' })
     const { container } = render(<ListPanel />)
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('does no filter/measure/sort work in map view', () => {
+    useMapStore.setState({ viewMode: 'map' })
+    const { rerender } = render(<ListPanel />)
+    expect(filtersCalled.n).toBe(0)
+    // A re-render (e.g. a map camera frame) must still not trigger the work.
+    rerender(<ListPanel />)
+    expect(filtersCalled.n).toBe(0)
+    // Switching to list still does the work.
+    useMapStore.setState({ viewMode: 'list' })
+    rerender(<ListPanel />)
+    expect(filtersCalled.n).toBeGreaterThan(0)
   })
 
   it('shows a header count and sorts by distance (only)', () => {

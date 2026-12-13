@@ -8,7 +8,13 @@ import { useFiltersStore } from '@/stores/useFiltersStore'
  * deliberately double-signalled (the shipped decision).
  */
 export function useActiveFilterCount(): number {
-  const { freeOnly, indoorOnly, outdoorOnly, ageMin, ageMax } = useFiltersStore()
+  // Select only the facets this counts — a whole-store subscription would
+  // re-render every badge on every nearby-center/reset change.
+  const freeOnly = useFiltersStore((s) => s.freeOnly)
+  const indoorOnly = useFiltersStore((s) => s.indoorOnly)
+  const outdoorOnly = useFiltersStore((s) => s.outdoorOnly)
+  const ageMin = useFiltersStore((s) => s.ageMin)
+  const ageMax = useFiltersStore((s) => s.ageMax)
   return (
     (freeOnly ? 1 : 0) +
     (indoorOnly || outdoorOnly ? 1 : 0) +

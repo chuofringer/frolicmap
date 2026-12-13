@@ -107,7 +107,21 @@ export function ListPanel() {
   const selectedId = useMapStore((s) => s.selectedId)
   const openOverlay = useMapStore((s) => s.openOverlay)
   const { data } = useItems()
-  const filters = useFiltersStore()
+  // Select only the store fields filtering needs — a whole-store subscription
+  // would re-render the panel (and its ~150 cards) on every nearby-center or
+  // reset change instead of only on the facets it actually filters on.
+  const categories = useFiltersStore((s) => s.categories)
+  const freeOnly = useFiltersStore((s) => s.freeOnly)
+  const indoorOnly = useFiltersStore((s) => s.indoorOnly)
+  const outdoorOnly = useFiltersStore((s) => s.outdoorOnly)
+  const ageMin = useFiltersStore((s) => s.ageMin)
+  const ageMax = useFiltersStore((s) => s.ageMax)
+  const nearbyCenter = useFiltersStore((s) => s.nearbyCenter)
+  const nearbyRadiusMiles = useFiltersStore((s) => s.nearbyRadiusMiles)
+  const filters = useMemo(
+    () => ({ categories, freeOnly, indoorOnly, outdoorOnly, ageMin, ageMax, nearbyCenter, nearbyRadiusMiles }),
+    [categories, freeOnly, indoorOnly, outdoorOnly, ageMin, ageMax, nearbyCenter, nearbyRadiusMiles],
+  )
   const filterCount = useActiveFilterCount()
   const origin = useDistanceOrigin()
   const isDesktop = useIsDesktop()
@@ -119,7 +133,12 @@ export function ListPanel() {
   const fromCardClick = useRef(false)
   const { offset, dragging, grabberProps } = useDragToDismiss(() => setViewMode('map'))
 
+  // Whole-pipeline work: filter, measure, sort. Don't run it in map view,
+  // where the panel renders null — a memo can't be conditional (hooks must
+  // run unconditionally), so the callback bails out for map view and returns
+  // a stable empty list instead of filtering ~5,500 rows for nothing.
   const rows = useMemo(() => {
+    if (viewMode !== 'list') return []
     const visible = applyFilters(data?.items ?? [], filters)
     const withDist: Row[] = visible.map((item) => ({
       item,
@@ -127,7 +146,7 @@ export function ListPanel() {
     }))
     withDist.sort((a, b) => a.distanceMi - b.distanceMi)
     return withDist
-  }, [data, filters, origin])
+  }, [data, filters, origin, viewMode])
 
   // Map/URL selection → scroll the list to the matching card via scrollTop
   // math (not scrollIntoView). Card clicks set fromCardClick so we skip them.
