@@ -22,6 +22,16 @@ describe('category compatibility', () => {
     expect(categoriesCompatible('museum', 'aquarium')).toBe(true)
   })
 
+  it('merges an OSM zoo with an IMLS aquarium for the same institution', () => {
+    expect(categoriesCompatible('zoo', 'aquarium')).toBe(true)
+    expect(categoriesCompatible('zoo', 'museum')).toBe(true)
+    const rows = [
+      row({ id: 'osm-zoo', name: 'National Zoo', category: 'zoo' }),
+      row({ id: 'imls-zoo', name: 'National Zoo', category: 'aquarium', lat: 30.2673, lng: -97.7432 }),
+    ]
+    expect(clusterPlaces(rows)).toHaveLength(1)
+  })
+
   it('never merges a playground with the park that contains it', () => {
     // Identical coordinates, but these are two different choices a parent
     // makes — collapsing them would delete the playground from the map.

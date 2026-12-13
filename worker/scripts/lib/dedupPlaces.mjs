@@ -115,9 +115,9 @@ const COMPATIBLE = [
   new Set(['park']),
   new Set(['playground']),
   new Set(['library']),
-  // OSM files zoos under `aquarium` (our combined bucket) while a museum-ish
-  // source may call the same institution a museum.
-  new Set(['museum', 'aquarium']),
+  // OSM files zoos under `zoo` while IMLS files the same institution as an
+  // `aquarium` (ZAW) and a museum-ish source may call it a museum.
+  new Set(['museum', 'aquarium', 'zoo']),
   new Set(['beach']),
   new Set(['hiking']),
   new Set(['campground']),
