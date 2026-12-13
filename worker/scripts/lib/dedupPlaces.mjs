@@ -150,7 +150,7 @@ export function sourceRank(sourceType) {
 /** Richness tiebreaker — prefer the row a user learns more from. */
 function richness(r) {
   let n = 0
-  for (const f of ['address', 'website', 'opening_hours', 'description', 'photo_url']) {
+  for (const f of ['address', 'website', 'opening_hours', 'description', 'photo_url', 'photo_attribution']) {
     if (r[f]) n++
   }
   if (r.attributes && Object.keys(r.attributes).length) n++
@@ -284,10 +284,23 @@ export function mergeCluster(cluster) {
   // description, and filling it onto a fresh OSM winner would surface that
   // disclaimer on a current, approved row (deep-review finding M2). Plan
   // §2.1 row 3 grafts discipline/phone via attributes, not the disclaimer.
-  for (const f of ['address', 'website', 'opening_hours', 'photo_url', 'city']) {
+  for (const f of ['address', 'website', 'opening_hours', 'city']) {
     if (winner[f]) continue
     const donor = ordered.find((r) => r[f])
     if (donor) filled[f] = donor[f]
+  }
+  // photo_url and photo_attribution are always copied together, from the
+  // same row — a photo without its credit violates the CC licences the
+  // attribution exists for (#40).
+  if (!winner.photo_url) {
+    const donor = ordered.find((r) => r.photo_url)
+    if (donor) {
+      filled.photo_url = donor.photo_url
+      filled.photo_attribution = donor.photo_attribution ?? null
+    }
+  } else if (!winner.photo_attribution) {
+    const donor = ordered.find((r) => r.photo_attribution)
+    if (donor) filled.photo_attribution = donor.photo_attribution
   }
 
   // Name: adopt a loser's name ONLY to restore a missing category noun.
