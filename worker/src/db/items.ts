@@ -1,4 +1,5 @@
 import type { Item, ItemStatus } from '@shared/types'
+import { LIST_ITEM_FIELDS } from '@shared/types'
 import { DEFAULT_REGION } from '@shared/metros'
 
 /**
@@ -20,6 +21,26 @@ export async function listByStatusAndRegion(
     .bind(status, region)
     .all<Row>()
   return results.map(rowToItem)
+}
+
+/**
+ * Dedicated query for the public list endpoint. Selects ONLY the columns the
+ * redaction needs — LIST_ITEM_FIELDS plus `address` (only to derive a city
+ * when the `city` column is null) — and skips deserialising `attributes` and
+ * every other column the list throws away. The response of
+ * `/api/items.json` is unchanged; this just does less work.
+ */
+export async function listListItems(
+  db: D1Database,
+  status: ItemStatus,
+  region: string,
+): Promise<(Record<string, unknown> & { address: string | null })[]> {
+  const columns = [...LIST_ITEM_FIELDS, 'address'].join(', ')
+  const { results } = await db
+    .prepare(`SELECT ${columns} FROM items WHERE status = ? AND region = ? ORDER BY category, name`)
+    .bind(status, region)
+    .all()
+  return (results ?? []) as (Record<string, unknown> & { address: string | null })[]
 }
 
 export async function getById(db: D1Database, id: string): Promise<Item | null> {

@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import type { Env } from '../env'
-import { listByStatusAndRegion, getById } from '../db/items'
+import { listListItems, getById } from '../db/items'
 import { DEFAULT_REGION, isValidRegion, isPublishedRegion, publishedRegionIds, getMetroBySlug } from '@shared/metros'
 import type { ListItem } from '@shared/types'
 import { LIST_ITEM_FIELDS } from '@shared/types'
@@ -221,7 +221,7 @@ publicRouter.get('/api/items.json', async (c) => {
     return c.json({ error: 'region not published' }, 404)
   }
   const region = regionParam ?? DEFAULT_REGION
-  const full = await listByStatusAndRegion(c.env.DB, 'approved', region)
+  const full = await listListItems(c.env.DB, 'approved', region)
   // Redact to the ListItem shape — description, address, price_usd,
   // opening_hours, photo_url, website, source_url, source_type, confidence,
   // last_verified, created_at, updated_at all move to the per-item detail
