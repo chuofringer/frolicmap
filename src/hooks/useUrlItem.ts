@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useMapStore } from '@/stores/useMapStore'
 import { useSessionStore } from '@/stores/useSessionStore'
 import { useItemCoords } from '@/hooks/useItemCoords'
+import { ItemFetchError } from '@/api/items'
 import { openItemDetail } from '@/utils/openItem'
 
 export function useUrlItem() {
@@ -50,13 +51,18 @@ export function useUrlItem() {
         openItemDetail({ id }, { passive: true })
         setFlyTo({ longitude: coordsQuery.data.lng, latitude: coordsQuery.data.lat, zoom: 14 })
       } else if (coordsQuery.isError) {
-        // Stale share link — the item was archived or never approved. Selecting a
-        // nonexistent id renders NO detail surface while the mobile bottom
-        // bar still hides on `selectedId !== null`, stranding the user with
-        // no controls. Drop the param instead.
-        const next = new URLSearchParams(params)
-        next.delete('item')
-        setParams(next, { replace: true })
+        // Only a 404 means the item is gone — a stale share link. Dropping the
+        // param lets the mobile controls stay usable (selecting a nonexistent
+        // id renders NO detail surface while the bar still hides on
+        // `selectedId !== null`). A transient failure (429, 5xx, network)
+        // must NOT strip a valid link; the param is left untouched and the
+        // controls stay usable while the link is unresolved.
+        const err = coordsQuery.error
+        if (err instanceof ItemFetchError && err.status === 404) {
+          const next = new URLSearchParams(params)
+          next.delete('item')
+          setParams(next, { replace: true })
+        }
       }
       // else: still loading — leave the param untouched until it resolves.
     }
