@@ -289,9 +289,10 @@ export function mergeCluster(cluster) {
     const donor = ordered.find((r) => r[f])
     if (donor) filled[f] = donor[f]
   }
-  // photo_url and photo_attribution are always copied together, from the
-  // same row — a photo without its credit violates the CC licences the
-  // attribution exists for (#40).
+  // photo_url and photo_attribution are copied together, from the same row —
+  // an attribution exists to credit a specific photo, so it must only ever
+  // travel with that photo (#40). Copying a credit from a row whose photo
+  // differs would credit the winner's photo to the wrong photographer.
   if (!winner.photo_url) {
     const donor = ordered.find((r) => r.photo_url)
     if (donor) {
@@ -299,7 +300,9 @@ export function mergeCluster(cluster) {
       filled.photo_attribution = donor.photo_attribution ?? null
     }
   } else if (!winner.photo_attribution) {
-    const donor = ordered.find((r) => r.photo_attribution)
+    // The winner has its own photo; a credit is only fillable when a loser
+    // carries the SAME photo URL — the only case where a credit can describe it.
+    const donor = ordered.find((r) => r.photo_url && r.photo_url === winner.photo_url && r.photo_attribution)
     if (donor) filled.photo_attribution = donor.photo_attribution
   }
 

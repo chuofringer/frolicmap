@@ -147,10 +147,21 @@ describe('merge result', () => {
     expect(m.filled.photo_attribution).toBe('Jane Doe / Wikimedia Commons (CC BY 4.0)')
   })
 
-  it('fills a missing attribution even when the winner already has a photo', () => {
+  it('does NOT credit the winner\'s photo to an unrelated photographer', () => {
+    // The winner already has its own photo: a loser's attribution belongs to
+    // that loser's photo — copying it would name the wrong photographer.
     const m = mergeCluster([
       row({ id: 'winner-1', source_type: 'nps', photo_url: 'https://example.com/w.jpg' }),
-      row({ id: 'loser-1', source_type: 'osm', photo_attribution: 'Jane Doe / Wikimedia Commons (CC BY 4.0)' }),
+      row({ id: 'loser-1', source_type: 'osm', photo_url: 'https://example.com/other.jpg', photo_attribution: 'Jane Doe / Wikimedia Commons (CC BY 4.0)' }),
+    ])
+    expect(m.filled.photo_url).toBeUndefined()
+    expect(m.filled.photo_attribution).toBeUndefined()
+  })
+
+  it('fills a missing attribution when a loser carries the same photo', () => {
+    const m = mergeCluster([
+      row({ id: 'winner-1', source_type: 'nps', photo_url: 'https://example.com/w.jpg' }),
+      row({ id: 'loser-1', source_type: 'osm', photo_url: 'https://example.com/w.jpg', photo_attribution: 'Jane Doe / Wikimedia Commons (CC BY 4.0)' }),
     ])
     expect(m.filled.photo_url).toBeUndefined()
     expect(m.filled.photo_attribution).toBe('Jane Doe / Wikimedia Commons (CC BY 4.0)')
