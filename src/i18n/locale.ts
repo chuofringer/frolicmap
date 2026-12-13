@@ -93,6 +93,13 @@ export function redirectToStoredLocale(
 }
 
 /**
+ * Collapse leading slashes to one. `//host` is a protocol-relative URL, so a
+ * path like `/zh//host` must not become a link to another site once its
+ * locale prefix is removed.
+ */
+const singleLeadingSlash = (path: string): string => path.replace(/^[/\\]+/, '/')
+
+/**
  * Prefix an app-absolute path with the locale currently in the URL.
  *
  * For **plain `<a>` links only**. Those are used deliberately wherever the
@@ -109,7 +116,7 @@ export function localizedPath(path: string, pathname: string = window.location.p
   // Idempotent: a caller that already localised its path (or forwarded one it
   // read off the DOM) gets the same string back, not `/zh/zh/cities`.
   const existing = localeFromPath(path)
-  const bare = existing ? path.slice(`/${existing}`.length) || '/' : path
+  const bare = singleLeadingSlash(existing ? path.slice(`/${existing}`.length) || '/' : path)
   const prefix = localeFromPath(pathname)
   return prefix ? `/${prefix}${bare === '/' ? '/' : bare}` : bare
 }
@@ -120,7 +127,7 @@ export function localizedPath(path: string, pathname: string = window.location.p
  */
 export function localizedHref(next: Locale, url: URL = new URL(window.location.href)): string {
   const current = localeFromPath(url.pathname)
-  const bare = current ? url.pathname.slice(`/${current}`.length) || '/' : url.pathname
+  const bare = singleLeadingSlash(current ? url.pathname.slice(`/${current}`.length) || '/' : url.pathname)
   const prefix = localeBasename(next) ?? ''
   return `${prefix}${bare === '/' && prefix ? '/' : bare}${url.search}${url.hash}`
 }

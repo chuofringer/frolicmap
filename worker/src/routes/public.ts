@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import type { Env } from '../env'
 import { listByStatusAndRegion, getById } from '../db/items'
@@ -9,7 +9,7 @@ import { mintSessionToken, verifySessionToken, bearerToken, SESSION_TTL_SECONDS,
 import { cityFromAddress } from '../utils/cityFromAddress'
 import { buildTile, tileBbox, fairCapByCategory, warnIfTileCapped, type TilePoint } from '../utils/tile'
 import { isProdOrigin, originGuard } from '../utils/originGuard'
-import { nextEnumerationState, hashIp, EMPTY_ENUMERATION_STATE } from '../utils/enumerationGuard'
+import { nextEnumerationState, hashIp, currentEnumerationState } from '../utils/enumerationGuard'
 import { getEnumerationWatch, upsertEnumerationWatch } from '../db/enumerationWatch'
 import { globalLimit, subjectFor, retryAfterSeconds } from '../utils/globalRateLimit'
 
@@ -254,6 +254,33 @@ publicRouter.get('/api/items.json', async (c) => {
   })
 })
 
+/**
+ * Sequential-ID enumeration heuristic, shared by the detail and coords routes
+ * so a walk split across both still counts as one. A tile walk at z=11-12
+ * already yields every public id, so the rate limiters cap *volume* but not
+ * *pattern*: this catches an IP walking that harvested id list in sorted
+ * order, which no organic click session does. See utils/enumerationGuard.ts
+ * for the decision logic.
+ *
+ * Returns the 429 to send, or `null` to carry on. Call it after `sessionGuard`,
+ * which 503s when `SESSION_SIGNING_KEY` is missing.
+ */
+async function enumerationGuard(c: Context<{ Bindings: Env }>, ip: string, id: string): Promise<Response | null> {
+  const ipHash = await hashIp(ip, c.env.SESSION_SIGNING_KEY as string)
+  const now = new Date()
+  const watch = await getEnumerationWatch(c.env.DB, ipHash)
+  let blockedUntil = watch?.blockedUntil && watch.blockedUntil > now ? watch.blockedUntil : null
+  if (!blockedUntil) {
+    const verdict = nextEnumerationState(currentEnumerationState(watch, now), id, now)
+    await upsertEnumerationWatch(c.env.DB, ipHash, verdict.next, verdict.blockedUntil, now)
+    blockedUntil = verdict.blockedUntil
+  }
+  if (!blockedUntil) return null
+  c.header('Cache-Control', 'no-store')
+  c.header('Retry-After', String(Math.ceil((blockedUntil.getTime() - now.getTime()) / 1000)))
+  return c.json({ error: 'rate limit exceeded' }, 429)
+}
+
 // Per-item detail endpoint. Returns the full Item shape for one row. The
 // SPA fetches from here on marker click / URL-param item. Separate rate
 // limiter from the list endpoint (60/min/IP vs 10/min/IP) because real
@@ -293,26 +320,8 @@ publicRouter.get('/api/items/:id', async (c) => {
 
   const id = c.req.param('id')
 
-  // Sequential-ID enumeration heuristic. A tile walk at
-  // z=11-12 already yields every public id, so the rate limiter above caps
-  // *volume* but not *pattern* — this catches an IP methodically walking
-  // that harvested id list in sorted order, which no organic click session
-  // does. See utils/enumerationGuard.ts for the decision logic.
-  const ipHash = await hashIp(ip, c.env.SESSION_SIGNING_KEY as string) // set: sessionGuard 503s without it
-  const now = new Date()
-  const watch = await getEnumerationWatch(c.env.DB, ipHash)
-  if (watch?.blockedUntil && watch.blockedUntil > now) {
-    c.header('Cache-Control', 'no-store')
-    c.header('Retry-After', String(Math.ceil((watch.blockedUntil.getTime() - now.getTime()) / 1000)))
-    return c.json({ error: 'rate limit exceeded' }, 429)
-  }
-  const verdict = nextEnumerationState(watch ?? EMPTY_ENUMERATION_STATE, id, now)
-  await upsertEnumerationWatch(c.env.DB, ipHash, verdict.next, verdict.blockedUntil, now)
-  if (verdict.blockedUntil) {
-    c.header('Cache-Control', 'no-store')
-    c.header('Retry-After', String(Math.ceil((verdict.blockedUntil.getTime() - now.getTime()) / 1000)))
-    return c.json({ error: 'rate limit exceeded' }, 429)
-  }
+  const walking = await enumerationGuard(c, ip, id)
+  if (walking) return walking
 
   const item = await getById(c.env.DB, id)
   // Same region gate as the list and tile endpoints. An unpublished
@@ -376,6 +385,10 @@ publicRouter.get('/api/items/:id/coords', async (c) => {
   }
 
   const id = c.req.param('id')
+
+  const walking = await enumerationGuard(c, ip, id)
+  if (walking) return walking
+
   const item = await getById(c.env.DB, id)
   // Same region gate as detail/list/tiles — 404 rather than 403 so an
   // unpublished metro's ids aren't enumerable.
@@ -404,6 +417,17 @@ publicRouter.get('/api/items/:id/coords', async (c) => {
 // Browser-cached 1h per (z, x, y) (`private`, never share-cached at the edge,
 // see the response headers below). 1h staleness on a pin appearance is
 // acceptable given the importers run on a daily-to-weekly cadence.
+//
+// Zoom limits. The SPA requests zooms 8 (`MIN_ZOOM` in
+// `src/config/constants.ts`, tilted or not) to 12 (`ItemSource.tsx`); one level
+// below and two above are allowed as a margin. A lower tile spans several
+// metros or more, which would make D1 read and sort much of the table, so it is
+// served empty without a query. Lower this if the map's `MIN_ZOOM` drops or its
+// maximum pitch goes above MapLibre's default of 60 (it then requests coarser
+// tiles for the distance).
+const MIN_TILE_ZOOM = 7
+const MAX_TILE_ZOOM = 14
+
 const TILE_PATH_RE = /^\/api\/tiles\/(\d+)\/(\d+)\/(\d+)\.pbf$/
 
 // The real fairness boundary, enforced app-side by `fairCapByCategory`
@@ -413,6 +437,17 @@ const TILE_ROW_CAP = 10000
 // (an entire dense metro) can't pull an unbounded row set into worker
 // memory before the app-side cap runs; far above any realistic tile size.
 const SQL_ROW_SAFETY_CAP = TILE_ROW_CAP * 3
+
+/** A valid tile with no pins. Same headers as a real one. */
+function emptyTile(z: number, x: number, y: number): Response {
+  return new Response(buildTile(z, x, y, []), {
+    status: 200,
+    headers: {
+      'content-type': 'application/vnd.mapbox-vector-tile',
+      'cache-control': 'private, max-age=3600',
+    },
+  })
+}
 
 publicRouter.get('/api/tiles/*', async (c) => {
   // Read-only surface — CF Pages preview origins allowed.
@@ -430,7 +465,7 @@ publicRouter.get('/api/tiles/*', async (c) => {
   const x = Number(m[2])
   const y = Number(m[3])
   const maxCoord = Math.pow(2, z)
-  if (z > 22 || x >= maxCoord || y >= maxCoord) {
+  if (z > MAX_TILE_ZOOM || x >= maxCoord || y >= maxCoord) {
     return c.json({ error: 'invalid tile coords' }, 400)
   }
 
@@ -464,6 +499,8 @@ publicRouter.get('/api/tiles/*', async (c) => {
     c.header('Retry-After', String(retryAfterSeconds(tilesLimit.resetAt)))
     return c.json({ error: 'rate limit exceeded' }, 429)
   }
+
+  if (z < MIN_TILE_ZOOM) return emptyTile(z, x, y)
 
   const { west, south, east, north } = tileBbox(z, x, y)
   // Draw-order strategy: MapLibre renders `circle` layer features in the
@@ -509,13 +546,7 @@ publicRouter.get('/api/tiles/*', async (c) => {
   if (published.length === 0) {
     // No metro is live — emit a valid empty tile rather than building
     // `region IN ()`, which is a SQL syntax error.
-    return new Response(buildTile(z, x, y, []), {
-      status: 200,
-      headers: {
-        'content-type': 'application/vnd.mapbox-vector-tile',
-        'cache-control': 'private, max-age=3600',
-      },
-    })
+    return emptyTile(z, x, y)
   }
   const regionPlaceholders = published.map(() => '?').join(',')
   const { results } = await c.env.DB
