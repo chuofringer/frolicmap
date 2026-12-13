@@ -189,9 +189,12 @@ function loadCache() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /**
- * Reverse-geocode one coordinate. Returns the raw Nominatim response object,
- * or null on a hard failure after the single retry. Honours the usage policy:
- * custom UA, one retry on 429/5xx after a 10s backoff.
+ * Reverse-geocode one coordinate.
+ * Returns { ok: true, address } on a real response (even when the result has
+ * no street — that's a genuine miss and IS cached), or { ok: false, transient }
+ * on a temporary failure (network error / 429 / 5xx after retry) which must
+ * NOT be cached, so a re-run retries it. Honours the usage policy: custom UA,
+ * one retry on 429/5xx after a 10s backoff.
  */
 async function reverseGeocode(lat, lng) {
   const url =
@@ -204,20 +207,28 @@ async function reverseGeocode(lat, lng) {
     } catch (err) {
       if (attempt === 0) { await sleep(RETRY_BACKOFF_MS); continue }
       console.error(`  network error for ${lat},${lng}: ${err.message}`)
-      return null
+      return { ok: false, transient: true }
     }
     if (res.status === 429 || res.status >= 500) {
       if (attempt === 0) { await sleep(RETRY_BACKOFF_MS); continue }
       console.error(`  ${res.status} for ${lat},${lng} after retry; skipping`)
-      return null
+      return { ok: false, transient: true }
     }
     if (!res.ok) {
       console.error(`  ${res.status} for ${lat},${lng}; skipping`)
-      return null
+      // Any other HTTP error is treated as a genuine miss (e.g. unusable
+      // coordinate) — the response was real.
+      return { ok: true, address: null }
     }
-    try { return await res.json() } catch { return null }
+    try {
+      const parsed = await res.json()
+      return { ok: true, address: parsed ? formatAddress(parsed) : null }
+    } catch {
+      console.error(`  non-JSON response for ${lat},${lng}; skipping (treated as transient)`)
+      return { ok: false, transient: true }
+    }
   }
-  return null
+  return { ok: false, transient: true }
 }
 
 function fmtDuration(ms) {
@@ -239,6 +250,7 @@ async function main() {
   const updates = []
   let geocoded = 0
   let skippedNoStreet = 0
+  let skippedTransient = 0
   let cacheHits = 0
   let networkCalls = 0
   const started = Date.now()
@@ -255,11 +267,15 @@ async function main() {
       // Rate-limit: ensure >= MIN_INTERVAL_MS since the last live request.
       const wait = MIN_INTERVAL_MS - (Date.now() - lastRequestAt)
       if (wait > 0) await sleep(wait)
-      const resp = await reverseGeocode(row.lat, row.lng)
+      const result = await reverseGeocode(row.lat, row.lng)
       lastRequestAt = Date.now()
       networkCalls++
-      const address = resp ? formatAddress(resp) : null
-      rec = { key, address, at: new Date().toISOString() }
+      if (!result.ok) {
+        // Transient failure: NOT cached — a re-run retries this row.
+        skippedTransient++
+        continue
+      }
+      rec = { key, address: result.address, at: new Date().toISOString() }
       cache.set(key, rec)
       appendFileSync(CACHE_PATH, JSON.stringify(rec) + '\n') // resumable: persist every response
     }
@@ -298,6 +314,7 @@ async function main() {
   console.error('\n── Summary ──────────────────────────────')
   console.error(`  geocoded (UPDATEs emitted): ${geocoded}`)
   console.error(`  skipped (no street/road):   ${skippedNoStreet}`)
+  console.error(`  skipped (temporary failure, not cached): ${skippedTransient}`)
   console.error(`  cache hits:                 ${cacheHits}`)
   console.error(`  live Nominatim calls:       ${networkCalls}`)
   console.error(`  batches written:            ${batches.length}  (${BATCH_SIZE}/file, in ${OUT_DIR})`)
