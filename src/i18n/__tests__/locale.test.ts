@@ -66,6 +66,16 @@ describe('localizedHref', () => {
     expect(localizedHref('zh', at('https://frolicmap.app/zh/?view=list')))
       .toBe('/zh/?view=list')
   })
+
+  it('never produces a link to another origin from extra slashes', () => {
+    for (const path of ['/zh//evil.example', '/zh///evil.example/x', '//evil.example', '/zh/\\evil.example']) {
+      const url = at(`https://frolicmap.app${path}`)
+      for (const next of ['en', 'zh'] as const) {
+        expect(new URL(localizedHref(next, url), url).origin, `${path} -> ${next}`).toBe('https://frolicmap.app')
+      }
+    }
+    expect(localizedHref('en', at('https://frolicmap.app/zh//evil.example?a=1#b'))).toBe('/evil.example?a=1#b')
+  })
 })
 
 describe('localizedPath (plain <a> links)', () => {
@@ -93,6 +103,12 @@ describe('localizedPath (plain <a> links)', () => {
 
   it('strips a stale prefix when the reader is now in English', () => {
     expect(localizedPath('/zh/cities', '/')).toBe('/cities')
+  })
+
+  it('collapses extra leading slashes instead of linking to another origin', () => {
+    expect(localizedPath('/zh//evil.example', '/')).toBe('/evil.example')
+    expect(localizedPath('//evil.example', '/')).toBe('/evil.example')
+    expect(localizedPath('/zh//evil.example', '/zh/')).toBe('/zh/evil.example')
   })
 })
 
