@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   nextEnumerationState,
+  currentEnumerationState,
   hashIp,
   EMPTY_ENUMERATION_STATE,
   STREAK_THRESHOLD,
   BLOCK_MINUTES,
+  IDLE_RESET_MINUTES,
   type EnumerationState,
 } from '../src/utils/enumerationGuard'
 
@@ -83,6 +85,28 @@ describe('nextEnumerationState', () => {
       NOW,
     )
     expect(untripped.blockedUntil).toBeNull()
+  })
+})
+
+describe('currentEnumerationState', () => {
+  const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000)
+  const row = { lastId: 'item-5', streak: 6, direction: 'asc' as const, blockedUntil: null, updatedAt: ago(1) }
+
+  it('starts empty with no stored row', () => {
+    expect(currentEnumerationState(null, NOW)).toEqual(EMPTY_ENUMERATION_STATE)
+  })
+
+  it('continues a recent streak', () => {
+    expect(currentEnumerationState(row, NOW)).toEqual({ lastId: 'item-5', streak: 6, direction: 'asc' })
+  })
+
+  it('starts over once a block has expired', () => {
+    const expired = { ...row, streak: STREAK_THRESHOLD, blockedUntil: ago(1), updatedAt: ago(BLOCK_MINUTES + 1) }
+    expect(currentEnumerationState(expired, NOW)).toEqual(EMPTY_ENUMERATION_STATE)
+  })
+
+  it('starts over after a long idle gap', () => {
+    expect(currentEnumerationState({ ...row, updatedAt: ago(IDLE_RESET_MINUTES + 1) }, NOW)).toEqual(EMPTY_ENUMERATION_STATE)
   })
 })
 

@@ -46,6 +46,25 @@ export const STREAK_THRESHOLD = 15
 // within one coffee break rather than needing an operator to intervene.
 export const BLOCK_MINUTES = 30
 
+// A streak this stale says nothing about the current request: reset it, so
+// unrelated visitors behind one shared IP can't add to each other's hours apart.
+export const IDLE_RESET_MINUTES = 60
+
+/**
+ * The state to continue from, given the stored row. Starts over once a block
+ * has expired (otherwise the stored streak is already over the threshold and
+ * the next same-direction fetch would block again) or after a long idle gap.
+ * Callers must reject a still-active block before calling this.
+ */
+export function currentEnumerationState(
+  watch: (EnumerationState & { blockedUntil: Date | null; updatedAt: Date }) | null,
+  now: Date,
+): EnumerationState {
+  if (!watch || watch.blockedUntil) return EMPTY_ENUMERATION_STATE
+  if (now.getTime() - watch.updatedAt.getTime() > IDLE_RESET_MINUTES * 60_000) return EMPTY_ENUMERATION_STATE
+  return { lastId: watch.lastId, streak: watch.streak, direction: watch.direction }
+}
+
 /**
  * Given the previous per-IP state and the id just fetched, returns the next
  * state to persist and — only on the request that crosses the threshold —

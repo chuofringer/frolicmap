@@ -6,22 +6,30 @@ import type { EnumerationState } from '../utils/enumerationGuard'
 
 export interface EnumerationWatchRow extends EnumerationState {
   blockedUntil: Date | null
+  updatedAt: Date
 }
 
 export async function getEnumerationWatch(db: D1Database, ipHash: string): Promise<EnumerationWatchRow | null> {
   const row = await db
-    .prepare('SELECT last_id, streak, direction, blocked_until FROM id_fetch_watch WHERE ip_hash = ?')
+    .prepare('SELECT last_id, streak, direction, blocked_until, updated_at FROM id_fetch_watch WHERE ip_hash = ?')
     .bind(ipHash)
-    .first<{ last_id: string; streak: number; direction: string | null; blocked_until: string | null }>()
+    .first<{ last_id: string; streak: number; direction: string | null; blocked_until: string | null; updated_at: string }>()
   if (!row) return null
   return {
     lastId: row.last_id,
     streak: row.streak,
     direction: row.direction === 'asc' || row.direction === 'desc' ? row.direction : null,
     blockedUntil: row.blocked_until ? new Date(row.blocked_until) : null,
+    updatedAt: new Date(row.updated_at),
   }
 }
 
+/**
+ * Store the next state. A no-op while the stored row is still blocked: the read
+ * and this write are separate queries, so a concurrent request that read the row
+ * before it was blocked must not clear the block. Both timestamps are
+ * `toISOString()` values, which compare correctly as text.
+ */
 export async function upsertEnumerationWatch(
   db: D1Database,
   ipHash: string,
@@ -38,7 +46,9 @@ export async function upsertEnumerationWatch(
          streak = excluded.streak,
          direction = excluded.direction,
          updated_at = excluded.updated_at,
-         blocked_until = excluded.blocked_until`,
+         blocked_until = excluded.blocked_until
+       WHERE id_fetch_watch.blocked_until IS NULL
+          OR id_fetch_watch.blocked_until <= excluded.updated_at`,
     )
     .bind(ipHash, state.lastId, state.streak, state.direction, now.toISOString(), blockedUntil ? blockedUntil.toISOString() : null)
     .run()

@@ -3,6 +3,8 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import { d1Migrations } from './helpers/migrations'
 import { ensureFreshRateLimitWindow } from './helpers/rateLimitWindow'
 import { mintSessionToken } from '../src/utils/session'
+import { hashIp, STREAK_THRESHOLD } from '../src/utils/enumerationGuard'
+import { getEnumerationWatch, upsertEnumerationWatch } from '../src/db/enumerationWatch'
 
 // Must match the value in vitest.config.ts's `miniflare.bindings.SESSION_SIGNING_KEY`.
 const TEST_SIGNING_KEY = 'test-key-for-vitest-only-change-in-prod-xyz123'
@@ -359,6 +361,55 @@ describe('public endpoints', () => {
     })
   })
 
+  describe('enumeration guard: cooldown, races and coords', () => {
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000)
+    const tripped = { lastId: 'item-0015', streak: STREAK_THRESHOLD, direction: 'asc' as const }
+
+    it('serves the next same-direction fetch after a block expires', async () => {
+      await seedItem('item-0016', 'approved')
+      const ip = '10.31.0.1'
+      await upsertEnumerationWatch(env.DB, await hashIp(ip, TEST_SIGNING_KEY), tripped, at(-1), at(-31))
+      const res = await SELF.fetch('https://example.com/api/items/item-0016', {
+        headers: { 'cf-connecting-ip': ip, ...(await authHeaders()) },
+      })
+      expect(res.status).toBe(200)
+    })
+
+    it('a stale concurrent write cannot clear an active block, but an expired one is replaced', async () => {
+      const stale = { lastId: 'item-0001', streak: 1, direction: null }
+      const until = at(30)
+      await upsertEnumerationWatch(env.DB, 'active', tripped, until, at(0))
+      await upsertEnumerationWatch(env.DB, 'active', stale, null, at(0))
+      expect(await getEnumerationWatch(env.DB, 'active')).toMatchObject({ ...tripped, blockedUntil: until })
+
+      await upsertEnumerationWatch(env.DB, 'expired', tripped, at(-1), at(-31))
+      await upsertEnumerationWatch(env.DB, 'expired', stale, null, at(0))
+      expect(await getEnumerationWatch(env.DB, 'expired')).toMatchObject({ ...stale, blockedUntil: null })
+    })
+
+    it('counts a walk that alternates between detail and coords', async () => {
+      const ids = Array.from({ length: 17 }, (_, i) => `item-${String(i).padStart(4, '0')}`)
+      for (const id of ids) await seedItem(id, 'approved')
+      const headers = { 'cf-connecting-ip': '10.31.0.2', ...(await authHeaders()) }
+      const statuses: number[] = []
+      for (const [i, id] of ids.entries()) {
+        const res = await SELF.fetch(`https://example.com/api/items/${id}${i % 2 ? '/coords' : ''}`, { headers })
+        statuses.push(res.status)
+      }
+      expect(statuses[0]).toBe(200)
+      expect(statuses.at(-1)).toBe(429)
+    })
+
+    it('a shared link (coords, then detail, for one id) does not build a streak', async () => {
+      await seedItem('a', 'approved')
+      const headers = { 'cf-connecting-ip': '10.31.0.3', ...(await authHeaders()) }
+      for (const path of ['a/coords', 'a', 'a/coords', 'a']) {
+        expect((await SELF.fetch(`https://example.com/api/items/${path}`, { headers })).status).toBe(200)
+      }
+      expect((await getEnumerationWatch(env.DB, await hashIp('10.31.0.3', TEST_SIGNING_KEY)))?.streak).toBe(1)
+    })
+  })
+
   // Issue #198 item 1 (2d3): the Durable-Object-backed second rate-limit
   // layer, keyed by the SESSION TOKEN's nonce rather than the caller's IP.
   // Unit coverage of the DO/helper itself lives in globalRateLimit.test.ts;
@@ -508,6 +559,33 @@ describe('public endpoints', () => {
     expect(text).toContain('cost')
     expect(text).toContain('free')
     expect(text).toContain('indoor')
+  })
+
+  it('/api/tiles serves low zooms empty, serves the zooms the map requests, and rejects very high ones', async () => {
+    await seedItem('sf-a', 'approved')
+    const headers = { 'cf-connecting-ip': '10.31.0.4', ...(await authHeaders()) }
+    const tile = (path: string) => SELF.fetch(`https://example.com/api/tiles/${path}.pbf`, { headers })
+    const hasPin = async (res: Response) => Buffer.from(await res.arrayBuffer()).toString('latin1').includes('sf-a')
+
+    // Every one of these tiles contains the seeded San Francisco pin.
+    for (const path of ['0/0/0', '6/10/24']) {
+      const res = await tile(path)
+      expect(res.status, path).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('private, max-age=3600')
+      expect(await hasPin(res), path).toBe(false)
+    }
+    for (const path of ['7/20/49', '8/40/98', '12/655/1583']) {
+      const res = await tile(path)
+      expect(res.status, path).toBe(200)
+      expect(await hasPin(res), path).toBe(true)
+    }
+    expect((await tile('15/5241/12665')).status).toBe(400)
+
+    // The low-zoom shortcut must not skip the session check.
+    const anonymous = await SELF.fetch('https://example.com/api/tiles/0/0/0.pbf', {
+      headers: { 'cf-connecting-ip': '10.31.0.4' },
+    })
+    expect(anonymous.status).toBe(401)
   })
 
   it('/api/tiles returns 401 without an Authorization token (Phase 2c)', async () => {
