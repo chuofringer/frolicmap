@@ -21,6 +21,7 @@
 
 import { esc } from './seedSql.mjs'
 import { isAllowedPhotoUrl } from '../../../shared/photoHost.ts'
+import { parseOverpassResponse } from '../../../shared/osm.ts'
 
 /**
  * Parse `osm-{type}-{id}` (the id shape `shared/osm.ts::overpassElementToItem`
@@ -342,8 +343,15 @@ export async function fetchOverpassTagsBatch(elements, { fetchImpl = fetch, user
     console.error(`  Overpass returned non-JSON body: ${err.message}`)
     return null
   }
+  // Overpass answers 200 with a `remark` when a query times out or runs out of
+  // memory; the elements are then partial, so an absent one is not a miss.
+  const { elements: found, remark } = parseOverpassResponse(body)
+  if (remark) {
+    console.error(`  Overpass returned a partial result (${remark}); skipping this batch`)
+    return null
+  }
   const out = new Map()
-  for (const el of body.elements ?? []) {
+  for (const el of found) {
     out.set(`${el.type}-${el.id}`, el.tags ?? {})
   }
   return out
@@ -380,6 +388,12 @@ export async function resolveAndVerify(candidate, { fetchImpl = fetch, userAgent
     body = await res.json()
   } catch (err) {
     console.error(`  Commons API returned non-JSON body for "${candidate.title}": ${err.message}`)
+    return { ok: false, transient: true }
+  }
+  // MediaWiki reports rate limits and server trouble as a 200 with an `error`
+  // body. That says nothing about whether the file exists.
+  if (body?.error) {
+    console.error(`  Commons API error "${body.error.code}" for "${candidate.title}"; skipping`)
     return { ok: false, transient: true }
   }
   const page = body?.query?.pages?.[0]

@@ -101,7 +101,7 @@ export function assertInputRows(rows) {
  * Returns `{ ok: true, address }` on a real response — even when the result
  * has no street (that is a genuine miss and IS cached) — or `{ ok: false,
  * transient: true/false }` on a temporary failure (network error / 429 / 5xx
- * after the single retry / non-JSON body) which must NOT be cached, so a
+ * after the single retry / 403 / non-JSON body) which must NOT be cached, so a
  * re-run retries the row. Any OTHER HTTP status (4xx, e.g. an unusable
  * coordinate) is a real response treated as a genuine miss.
  *
@@ -124,6 +124,12 @@ export async function reverseGeocode(lat, lng, { fetchImpl = fetch, userAgent, b
     if (res.status === 429 || res.status >= 500) {
       if (attempt === 0) { await sleep(retryBackoffMs); continue }
       console.error(`  ${res.status} for ${lat},${lng} after retry; skipping`)
+      return { ok: false, transient: true }
+    }
+    // Nominatim blocks a client with 403. Caching that would record every
+    // remaining place as having no address.
+    if (res.status === 403) {
+      console.error(`  403 for ${lat},${lng}; Nominatim may be blocking this client`)
       return { ok: false, transient: true }
     }
     if (!res.ok) {

@@ -45,6 +45,9 @@ function fetchMock(mapping) {
   })
 }
 
+// Compare the hostname, not a substring: CodeQL flags the latter.
+const isCommonsApi = (url: unknown) => new URL(String(url)).hostname === 'commons.wikimedia.org'
+
 const candidate = { title: 'File:Photo.jpg', tagUsed: 'wikimedia_commons' }
 
 // ---------- resolveAndVerify ----------
@@ -87,6 +90,12 @@ describe('resolveAndVerify', () => {
     expect(r).toEqual({ ok: false, transient: true })
   })
 
+  it('a 200 with an API error body is transient', async () => {
+    const f = fetchMock({ 'https://commons.wikimedia.org/': jsonResponse(200, { error: { code: 'ratelimited' } }) })
+    const r = await resolveAndVerify(candidate, { fetchImpl: f, userAgent: 'test' })
+    expect(r).toEqual({ ok: false, transient: true })
+  })
+
   it('a Commons page with no usable imageinfo is a genuine miss', async () => {
     const f = fetchMock({ 'https://commons.wikimedia.org/': jsonResponse(200, { query: { pages: [{ title: 'File:Bad.jpg' }] } }) })
     const r = await resolveAndVerify({ title: 'File:Bad.jpg' }, { fetchImpl: f, userAgent: 'test' })
@@ -105,7 +114,7 @@ describe('resolveAndVerify', () => {
 
   it('verification network error is transient', async () => {
     const f = vi.fn(async (url) => {
-      if (String(url).includes('commons.wikimedia.org')) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
+      if (isCommonsApi(url)) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
       throw new Error('timeout')
     })
     const r = await resolveAndVerify(candidate, { fetchImpl: f, userAgent: 'test' })
@@ -115,7 +124,7 @@ describe('resolveAndVerify', () => {
   it('verification 429/5xx is transient', async () => {
     for (const status of [429, 500, 503]) {
       const f = vi.fn(async (url) => {
-        if (String(url).includes('commons.wikimedia.org')) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
+        if (isCommonsApi(url)) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
         return jsonResponse(status, null, { 'content-type': 'image/jpeg' })
       })
       const r = await resolveAndVerify(candidate, { fetchImpl: f, userAgent: 'test' })
@@ -125,7 +134,7 @@ describe('resolveAndVerify', () => {
 
   it('verification 404 is a genuine miss (cached, not retried)', async () => {
     const f = vi.fn(async (url) => {
-      if (String(url).includes('commons.wikimedia.org')) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
+      if (isCommonsApi(url)) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
       return jsonResponse(404, null, { 'content-type': 'image/jpeg' })
     })
     const r = await resolveAndVerify(candidate, { fetchImpl: f, userAgent: 'test' })
@@ -134,7 +143,7 @@ describe('resolveAndVerify', () => {
 
   it('verification 200 with a non-image content-type is a genuine miss', async () => {
     const f = vi.fn(async (url) => {
-      if (String(url).includes('commons.wikimedia.org')) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
+      if (isCommonsApi(url)) return jsonResponse(200, { query: { pages: [COMMONS_PAGE] } })
       return jsonResponse(200, null, { 'content-type': 'text/html' })
     })
     const r = await resolveAndVerify(candidate, { fetchImpl: f, userAgent: 'test' })
@@ -160,6 +169,12 @@ describe('fetchOverpassTagsBatch', () => {
   it('returns null on a non-JSON body', async () => {
     const f = vi.fn(async () => jsonResponse(200, new Error('html page')))
     const r = await fetchOverpassTagsBatch([{ type: 'node', id: 1 }], { fetchImpl: f, url: 'https://overpass.example', userAgent: 'test' })
+    expect(r).toBeNull()
+  })
+
+  it('returns null on a partial result (200 with a remark)', async () => {
+    const f = vi.fn(async () => jsonResponse(200, { elements: [{ type: 'node', id: 1, tags: { name: 'X' } }], remark: 'runtime error: Query timed out' }))
+    const r = await fetchOverpassTagsBatch([{ type: 'node', id: 1 }, { type: 'node', id: 2 }], { fetchImpl: f, url: 'https://overpass.example', userAgent: 'test' })
     expect(r).toBeNull()
   })
 
@@ -189,6 +204,13 @@ describe('reverseGeocode', () => {
     const f = vi.fn(async () => jsonResponse(400, {}))
     const r = await reverseGeocode(37.7, -122.4, { fetchImpl: f, userAgent: 'test', baseUrl: 'https://nominatim.example', sleep: async () => {} })
     expect(r).toEqual({ ok: true, address: null })
+  })
+
+  it('is transient on a 403 (client blocked), without retrying', async () => {
+    const f = vi.fn(async () => jsonResponse(403, {}))
+    const r = await reverseGeocode(37.7, -122.4, { fetchImpl: f, userAgent: 'test', baseUrl: 'https://nominatim.example', sleep: async () => {} })
+    expect(r).toEqual({ ok: false, transient: true })
+    expect(f).toHaveBeenCalledTimes(1)
   })
 
   it('is transient after two network errors', async () => {
