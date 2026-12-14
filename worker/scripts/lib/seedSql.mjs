@@ -12,7 +12,15 @@
 export const esc = (v) =>
   v === null || v === undefined ? 'NULL' : `'${String(v).replace(/'/g, "''")}'`
 
-export const num = (v) => (v === null || v === undefined ? 'NULL' : String(v))
+export const num = (v) => {
+  if (v === null || v === undefined) return 'NULL'
+  // NaN/Infinity would be written into the SQL as the literals `NaN`/`Infinity`,
+  // which SQLite stores as NULL (and lat/lng must never be NULL) — fail loudly instead.
+  if (typeof v === 'number' && !Number.isFinite(v)) {
+    throw new Error(`num(): non-finite numeric value cannot be written to SQL (${v})`)
+  }
+  return String(v)
+}
 
 /**
  * Column list shared by every importer: static-place columns only.
@@ -22,6 +30,7 @@ export const IMPORT_COLUMNS = [
   'age_min', 'age_max', 'cost', 'price_usd', 'indoor', 'opening_hours',
   'photo_url', 'website', 'source_url', 'source_type', 'confidence', 'status',
   'last_verified', 'created_at', 'updated_at', 'region', 'city', 'attributes', 'slug',
+  'has_playground',
 ]
 
 /**
@@ -80,6 +89,10 @@ export function buildUpsertSet(extra = []) {
     'region=excluded.region',
     'city=COALESCE(excluded.city, items.city)',
     'attributes=COALESCE(excluded.attributes, items.attributes)',
+    // COALESCE: IMLS/NPS imports carry no has_playground (NULL) and must not
+    // erase an existing value. OSM's own ingest overrides with
+    // 'has_playground=excluded.has_playground' so re-imports refresh it.
+    'has_playground=COALESCE(excluded.has_playground, items.has_playground)',
     'slug=COALESCE(items.slug, excluded.slug)',
     ...extra,
     PRESERVE_CURATOR_STATUS,
@@ -98,6 +111,7 @@ export function rowValues(r) {
     esc(r.region), esc(r.city),
     r.attributes ? esc(JSON.stringify(r.attributes)) : 'NULL',
     esc(r.slug),
+    num(r.has_playground),
   ].join(',')
 }
 

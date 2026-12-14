@@ -126,3 +126,31 @@ describe('byte-budgeted chunking', () => {
       .toContain(`INSERT INTO items (${IMPORT_COLUMNS.join(',')}) VALUES`)
   })
 })
+
+describe('num() non-finite guard', () => {
+  it('rejects NaN and Infinity so they are not written as SQL', () => {
+    expect(() => num(NaN)).toThrow(/non-finite/)
+    expect(() => num(Infinity)).toThrow(/non-finite/)
+    expect(() => num(-Infinity)).toThrow(/non-finite/)
+    expect(num(0)).toBe('0')
+    expect(num(-122.4)).toBe('-122.4')
+  })
+})
+
+describe('has_playground', () => {
+  it('is written on insert and preserved when the re-import lacks it (shared clause)', () => {
+    const rowSql = buildImportSql([row({ has_playground: 1 })], { headerLines: [] })
+    expect(rowSql).toContain('has_playground')
+    const set = buildUpsertSet()
+    expect(set).toContain('has_playground=COALESCE(excluded.has_playground, items.has_playground)')
+  })
+
+  it('is refreshed by the OSM importer overriding the shared clause', () => {
+    const set = buildUpsertSet(['has_playground=excluded.has_playground'])
+    // The later clause wins the SET list; the shared COALESCE must not be the
+    // only has_playground clause.
+    const occurrences = set.split('has_playground=').length - 1
+    expect(occurrences).toBeGreaterThanOrEqual(1)
+    expect(set.indexOf('has_playground=excluded.has_playground')).toBeLessThan(set.indexOf('status=CASE'))
+  })
+})

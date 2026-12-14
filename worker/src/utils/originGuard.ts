@@ -34,7 +34,7 @@ export function originGuard(
   if (origin && !isOriginOk(origin)) {
     return new Response(JSON.stringify({ error: 'foreign origin' }), {
       status: 403,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
   }
   const referer = c.req.header('referer')
@@ -46,13 +46,13 @@ export function originGuard(
       // Unparseable referer — treat as foreign.
       return new Response(JSON.stringify({ error: 'malformed referer' }), {
         status: 403,
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
       })
     }
     if (!isOriginOk(refererOrigin)) {
       return new Response(JSON.stringify({ error: 'foreign referer' }), {
         status: 403,
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
       })
     }
   }

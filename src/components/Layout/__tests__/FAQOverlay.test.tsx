@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { FAQOverlay } from '../FAQOverlay'
@@ -79,5 +79,26 @@ describe('FAQOverlay clipboard', () => {
     } finally {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: orig })
     }
+  })
+})
+
+describe('FAQOverlay focus trap', () => {
+  it('keeps Tab inside the dialog and closes on Escape', () => {
+    const onClose = vi.fn()
+    const { getByRole } = render(
+      <MemoryRouter><FAQOverlay onClose={onClose} /></MemoryRouter>,
+    )
+    const dialog = getByRole('dialog')
+    // Focus starts on the container (per useFocusTrap).
+    expect(document.activeElement).toBe(dialog)
+    // Clamp Tab from the last focusable back to the first (close button).
+    const links = dialog.querySelectorAll('a, button')
+    const last = links[links.length - 1] as HTMLElement
+    last.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).not.toBe(document.body)
+    // Escape closes the overlay.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })

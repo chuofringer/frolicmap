@@ -19,6 +19,7 @@
  * rather than the whole run.
  */
 
+import { formatWranglerError, withRetry } from './lib/wranglerExec.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -103,15 +104,18 @@ function selectMetros() {
 function readRegion(regionId) {
   const sql =
     'SELECT id, name, category, lat, lng, source_type, status, confidence, ' +
-    'address, website, opening_hours, description, photo_url, city, attributes ' +
+    'address, website, opening_hours, description, photo_url, photo_attribution, city, attributes ' +
     `FROM items WHERE region='${regionId}' AND status IN ('pending','approved')`
-  const res = spawnSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', 'frolicmap-prod', args.remote ? '--remote' : '--local',
-      '--json', '--command', sql],
-    { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
-  )
-  if (res.status !== 0) throw new Error(`wrangler failed: ${(res.stderr || '').slice(0, 300)}`)
+  const res = withRetry(() => {
+    const r = spawnSync(
+      'npx',
+      ['wrangler', 'd1', 'execute', 'frolicmap-prod', args.remote ? '--remote' : '--local',
+        '--json', '--command', sql],
+      { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
+    )
+    if (r.status !== 0) throw new Error(formatWranglerError(r.stderr, r.status))
+    return r
+  })
   // wrangler prints a banner before the JSON; take from the first bracket.
   const start = res.stdout.indexOf('[')
   if (start < 0) throw new Error('no JSON in wrangler output')

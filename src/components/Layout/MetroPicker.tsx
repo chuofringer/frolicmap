@@ -92,9 +92,11 @@ export function MetroPicker() {
     setGeoMessage(null)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        // Always clear the busy flag: the picker outlives a close, so a flag left
+        // set would keep the button disabled the next time it opens.
+        setGeoBusy(false)
         // Picker closed while the request was in flight — ignore the result.
         if (!openRef.current) return
-        setGeoBusy(false)
         const action = resolveGeoAction(current, pos.coords.latitude, pos.coords.longitude)
         if (action.kind === 'navigate') {
           storeMetroSlug(action.href.replace('/cities/', ''))
@@ -107,8 +109,8 @@ export function MetroPicker() {
         }
       },
       (err) => {
-        if (!openRef.current) return
         setGeoBusy(false)
+        if (!openRef.current) return
         setGeoMessage(
           err.code === err.PERMISSION_DENIED
             ? t('metro.geoPermissionDenied')

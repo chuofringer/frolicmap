@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import type { Env } from '../env'
-import { listByStatusAndRegion, getById } from '../db/items'
+import { listListItems, getById } from '../db/items'
 import { DEFAULT_REGION, isValidRegion, isPublishedRegion, publishedRegionIds, getMetroBySlug } from '@shared/metros'
 import type { ListItem } from '@shared/types'
 import { LIST_ITEM_FIELDS } from '@shared/types'
@@ -119,7 +119,7 @@ async function sessionGuard(
   if (!c.env.SESSION_SIGNING_KEY) {
     return new Response(JSON.stringify({ error: 'session auth not configured' }), {
       status: 503,
-      headers: { 'content-type': 'application/json', 'retry-after': String(LIMITS.unconfiguredRetryAfterSeconds) },
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': String(LIMITS.unconfiguredRetryAfterSeconds) },
     })
   }
   const token = bearerToken(c.req.header('authorization'))
@@ -129,7 +129,7 @@ async function sessionGuard(
   // (expired) from "re-mint" (missing / malformed / bad-signature).
   return new Response(JSON.stringify({ error: 'unauthorized', reason: verdict.reason }), {
     status: 401,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   })
 }
 
@@ -221,7 +221,7 @@ publicRouter.get('/api/items.json', async (c) => {
     return c.json({ error: 'region not published' }, 404)
   }
   const region = regionParam ?? DEFAULT_REGION
-  const full = await listByStatusAndRegion(c.env.DB, 'approved', region)
+  const full = await listListItems(c.env.DB, 'approved', region)
   // Redact to the ListItem shape — description, address, price_usd,
   // opening_hours, photo_url, website, source_url, source_type, confidence,
   // last_verified, created_at, updated_at all move to the per-item detail
@@ -329,6 +329,7 @@ publicRouter.get('/api/items/:id', async (c) => {
   // have made every one of them fetchable by id. Returns 404 rather than 403
   // so an unpublished metro's ids aren't enumerable.
   if (!item || item.status !== 'approved' || !isPublishedRegion(item.region)) {
+    c.header('Cache-Control', 'no-store')
     return c.json({ error: 'not found' }, 404)
   }
 
@@ -393,6 +394,7 @@ publicRouter.get('/api/items/:id/coords', async (c) => {
   // Same region gate as detail/list/tiles — 404 rather than 403 so an
   // unpublished metro's ids aren't enumerable.
   if (!item || item.status !== 'approved' || !isPublishedRegion(item.region)) {
+    c.header('Cache-Control', 'no-store')
     return c.json({ error: 'not found' }, 404)
   }
 
@@ -460,12 +462,16 @@ publicRouter.get('/api/tiles/*', async (c) => {
   // don't leak any information about the dataset to unauthenticated
   // callers (they just get 401, not 200).
   const m = TILE_PATH_RE.exec(new URL(c.req.url).pathname)
-  if (!m) return c.json({ error: 'invalid tile path' }, 400)
+  if (!m) {
+    c.header('Cache-Control', 'no-store')
+    return c.json({ error: 'invalid tile path' }, 400)
+  }
   const z = Number(m[1])
   const x = Number(m[2])
   const y = Number(m[3])
   const maxCoord = Math.pow(2, z)
   if (z > MAX_TILE_ZOOM || x >= maxCoord || y >= maxCoord) {
+    c.header('Cache-Control', 'no-store')
     return c.json({ error: 'invalid tile coords' }, 400)
   }
 
@@ -604,6 +610,7 @@ publicRouter.post('/api/session', async (c) => {
   if (blocked) return blocked
 
   if (!c.env.SESSION_SIGNING_KEY) {
+    c.header('Cache-Control', 'no-store')
     c.header('Retry-After', String(LIMITS.unconfiguredRetryAfterSeconds))
     return c.json({ error: 'session minting not yet configured' }, 503)
   }

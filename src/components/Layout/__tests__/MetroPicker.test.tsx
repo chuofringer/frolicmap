@@ -242,6 +242,18 @@ describe('MetroPicker geolocation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('re-enables the location button after a city is picked mid-request', () => {
+    let resolve!: (pos: unknown) => void
+    getCurrentPosition.mockImplementation((ok: (pos: unknown) => void) => { resolve = ok })
+    renderPicker()
+    openPanel()
+    fireEvent.click(screen.getByRole('button', { name: /Use my location/ }))
+    fireEvent.click(screen.getByRole('link', { name: /Seattle/ }))
+    act(() => resolve({ coords: { latitude: 37.7, longitude: -122.4 } }))
+    openPanel()
+    expect(screen.getByRole('button', { name: /Use my location/ })).toBeEnabled()
+  })
+
   it('shows a message and does not nag when permission is denied', () => {
     getCurrentPosition.mockImplementation((_success: PositionCallback, error: PositionErrorCallback) =>
       error(geoError(1) as GeolocationPositionError),

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { useTranslation } from 'react-i18next'
 import { useMetro } from '@/hooks/useMetro'
 import { metroShortName } from '@/config/metroNames'
@@ -8,11 +9,8 @@ export function FAQOverlay({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation()
   const metro = useMetro()
   const [openIndex, setOpenIndex] = useState<number | null>(null)
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', h)
-    return () => document.removeEventListener('keydown', h)
-  }, [onClose])
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(dialogRef, true, onClose)
 
   // `a0` is the only answer that names a place: it takes `metro.shortLabel`
   // in an article-free slot ("currently showing SF Bay Area" / "…Seattle").
@@ -36,7 +34,7 @@ export function FAQOverlay({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div className="fixed inset-0 z-50 md:hidden bg-black/40" onClick={onClose} />
-      <div role="dialog" aria-label={t('faq.dialogAriaLabel')} className="fixed z-50 bg-white dark:bg-gray-900 shadow-xl ring-1 ring-black/20 dark:ring-white/10 inset-0 md:inset-auto md:top-16 md:right-3 md:w-[28rem] md:rounded-lg md:max-h-[calc(100dvh-80px)] overflow-y-auto">
+      <div ref={dialogRef} role="dialog" tabIndex={-1} aria-label={t('faq.dialogAriaLabel')} className="fixed z-50 bg-white dark:bg-gray-900 shadow-xl ring-1 ring-black/20 dark:ring-white/10 inset-0 md:inset-auto md:top-16 md:right-3 md:w-[28rem] md:rounded-lg md:max-h-[calc(100dvh-80px)] overflow-y-auto focus:outline-none">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700">
           <h2 className="font-semibold text-base">{t('faq.heading')}</h2>
           <button aria-label={t('faq.closeAriaLabel')} onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">

@@ -54,7 +54,7 @@ if (!process.features.typescript && !process.env.__OSM_NATIONAL_REEXEC) {
 }
 
 const { METROS, getMetro, metroForCoords } = await import('../../shared/metros.ts')
-const { OSM_CATEGORIES, CATEGORY_QUERY, buildOverpassQueryForBbox, overpassElementToItem, quadrants, bboxString, resolveNationalRegion } =
+const { OSM_CATEGORIES, CATEGORY_QUERY, buildOverpassQueryForBbox, overpassElementToItem, quadrants, bboxString, resolveNationalRegion, parseOverpassResponse } =
   await import('../../shared/osm.ts')
 
 // ── CLI ──────────────────────────────────────────────────────────────────
@@ -241,7 +241,11 @@ async function overpassRequest(query, attempt = 1) {
   // offline (worker/test/ingest-osm-national.test.mjs, #435). Never set in
   // production — the flag is purely a test injection point.
   if (process.env.OSM_NATIONAL_FIXTURE) {
-    return JSON.parse(readFileSync(process.env.OSM_NATIONAL_FIXTURE, 'utf8')).elements ?? []
+    const parsed = parseOverpassResponse(JSON.parse(readFileSync(process.env.OSM_NATIONAL_FIXTURE, 'utf8')))
+    if (parsed.remark) {
+      throw Object.assign(new Error(`Overpass returned a truncated response (remark: ${parsed.remark})`), { kind: 'timeout' })
+    }
+    return parsed.elements
   }
   const MAX_ATTEMPTS = 3
   let res
@@ -284,7 +288,13 @@ async function overpassRequest(query, attempt = 1) {
   if (!text.trimStart().startsWith('{')) {
     throw Object.assign(new Error('Overpass returned a non-JSON body (likely overloaded)'), { kind: 'timeout' })
   }
-  return JSON.parse(text).elements ?? []
+  const parsed = parseOverpassResponse(JSON.parse(text))
+  // HTTP 200 with a remark is a truncated result: treat it as a timeout so
+  // the cooldown and bbox-split logic run, and never cache or checkpoint it.
+  if (parsed.remark) {
+    throw Object.assign(new Error(`Overpass returned a truncated response (remark: ${parsed.remark})`), { kind: 'timeout' })
+  }
+  return parsed.elements
 }
 
 /**
@@ -311,14 +321,14 @@ async function fetchCategoryInBbox(category, bbox, depth = 0, cooledDown = false
     if (err.kind !== 'timeout') throw err
 
     if (!cooledDown) {
-      console.log(`      504 at depth ${depth} — cooling down ${args.cooldownMs}ms and retrying the same bbox`)
+      console.log(`      timeout/truncated response at depth ${depth} — cooling down ${args.cooldownMs}ms and retrying the same bbox`)
       await sleep(args.cooldownMs)
       return fetchCategoryInBbox(category, bbox, depth, true)
     }
 
     if (depth >= args.maxDepth) throw err
 
-    console.log(`      still 504 after cooldown — splitting bbox into 4 (${bboxString(bbox)})`)
+    console.log(`      still timing out after cooldown — splitting bbox into 4 (${bboxString(bbox)})`)
     await sleep(args.throttleMs)
     let all = []
     let splits = 1
@@ -341,6 +351,10 @@ const OSM_UPSERT_EXTRA = [
   'indoor=excluded.indoor',
   'opening_hours=COALESCE(excluded.opening_hours, items.opening_hours)',
   'source_url=excluded.source_url',
+  // Refreshed on every re-import: an OSM park whose playground tag was
+  // removed (or that never had it) gets the new value written, not the stale
+  // one. IMLS/NPS keep the shared COALESCE and can never erase it.
+  'has_playground=excluded.has_playground',
 ]
 
 function buildSql(metro, rows, stats) {

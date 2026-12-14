@@ -343,3 +343,14 @@ describe('chunk', () => {
     expect(() => chunk([1], 0)).toThrow()
   })
 })
+
+describe('resolveCommonsTitle — invalid percent escapes', () => {
+  it('skips with a reason instead of throwing', () => {
+    const page = resolveCommonsTitle({ image: 'https://commons.wikimedia.org/wiki/File:100%_fun.jpg' })
+    expect(page).toHaveProperty('skip')
+    expect(page.skip).toMatch(/invalid percent escape/)
+    const upload = resolveCommonsTitle({ image: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/100%_fun.jpg' })
+    expect(upload).toHaveProperty('skip')
+    expect(upload.skip).toMatch(/invalid percent escape/)
+  })
+})

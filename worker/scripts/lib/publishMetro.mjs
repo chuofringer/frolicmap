@@ -37,10 +37,13 @@ export function publishInSource(source, metroId) {
     })
   } else if (objects.length === 1) {
     // bbox only: append a new opts argument.
-    updated = line.replace(/\)(,?\s*)$/, ', { published: true })$1')
+    // Function replacer: the tail (group 1 — whitespace plus an optional
+    // trailing comma) is reused verbatim, and a literal $ in it must not be a pattern.
+    updated = line.replace(/\)(,?\s*)$/, (_m, tail) => `, { published: true })${tail}`)
   } else {
     return null
   }
   if (updated === line) return null
-  return source.replace(line, updated)
+  // Function replacer: `updated` may contain `$` patterns that would otherwise be misinterpreted.
+  return source.replace(line, () => updated)
 }
