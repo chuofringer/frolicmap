@@ -4,6 +4,7 @@ import { renderHook, act } from '@testing-library/react'
 import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { useUrlItem } from '../useUrlItem'
 import { useMapStore } from '@/stores/useMapStore'
+import { ItemFetchError } from '@/api/items'
 import { useSessionStore } from '@/stores/useSessionStore'
 
 // Mock useItemCoords — we control exactly when the `/api/items/:id/coords`
@@ -26,8 +27,9 @@ function pending() {
 function resolved(lat: number, lng: number) {
   return { data: { lat, lng }, isError: false } as unknown as ReturnType<typeof useItemCoords>
 }
-function failed() {
-  return { data: undefined, isError: true } as unknown as ReturnType<typeof useItemCoords>
+function failed(status = 404) {
+  const error = new ItemFetchError(status, 'failed')
+  return { data: undefined, isError: true, error } as unknown as ReturnType<typeof useItemCoords>
 }
 
 function harness(path: string, { strict = false } = {}) {
@@ -98,10 +100,20 @@ describe('useUrlItem', () => {
 
   it('drops a stale ?item=<id> whose coords fetch 404s', () => {
     const { result, rerender } = harness('/?item=nonexistent')
-    mockUseItemCoords.mockReturnValue(failed())
+    mockUseItemCoords.mockReturnValue(failed(404))
     rerender()
     expect(useMapStore.getState().selectedId).toBeNull()
     expect(result.current.get('item')).toBeNull()
+  })
+
+  it('keeps ?item=<id> when the coords fetch fails transiently', () => {
+    const { result, rerender } = harness('/?item=abc')
+    mockUseItemCoords.mockReturnValue(failed(429))
+    rerender()
+    // The link survives, the mobile controls stay usable, and no selection
+    // is applied.
+    expect(result.current.get('item')).toBe('abc')
+    expect(useMapStore.getState().selectedId).toBeNull()
   })
 
   it('writes selectedId to the URL when set after a session token has arrived', () => {
