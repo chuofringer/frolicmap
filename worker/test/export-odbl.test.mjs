@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { COLUMNS, SELECT_SQL, README_TEXT, csvField, toCsv } from '../scripts/export-odbl.mjs'
+import { COLUMNS, SELECT_SQL, README_TEXT, csvField, toCsv, osmAttributes, rowHasOsm } from '../scripts/export-odbl.mjs'
 
 test('csvField leaves plain values alone and writes numbers as-is', () => {
   assert.equal(csvField('Mission Dolores Park'), 'Mission Dolores Park')
@@ -39,22 +39,42 @@ test('csvField quotes commas, newlines and doubles embedded quotes', () => {
 })
 
 test('toCsv writes the header, then one CRLF-terminated line per row with nulls empty', () => {
-  const csv = toCsv([
-    { id: 'osm-node-1', name: 'A, B', category: 'park', lat: 1.5, lng: -2.25, address: null, website: undefined, source_url: 'https://www.openstreetmap.org/node/1', region: 'bay', last_verified: '2026-01-01T00:00:00Z' },
-  ])
-  assert.equal(
-    csv,
-    `${COLUMNS.join(',')}\r\nosm-node-1,"A, B",park,1.5,-2.25,,,https://www.openstreetmap.org/node/1,bay,2026-01-01T00:00:00Z\r\n`,
-  )
+  const row = {
+    id: 'osm-node-1', name: 'A, B', category: 'park', lat: 1.5, lng: -2.25,
+    address: null, city: 'Austin', website: 'https://b.example', opening_hours: null,
+    indoor: 0, has_playground: 1, name_zh: null,
+    source_url: 'https://www.openstreetmap.org/node/1', region: 'bay', last_verified: '2026-01-01T00:00:00Z',
+    attributes: null,
+  }
+  const csv = toCsv([row])
+  const expected = COLUMNS.map((c) => csvField(row[c])).join(',')
+  assert.equal(csv, `${COLUMNS.join(',')}\r\n${expected}\r\n`)
   assert.equal(toCsv([]), `${COLUMNS.join(',')}\r\n`)
 })
 
 test('columns, query and README carry the ODbL requirements', () => {
-  assert.equal(COLUMNS.join(','), 'id,name,category,lat,lng,address,website,source_url,region,last_verified')
+  assert.equal(COLUMNS.join(','), 'id,name,category,lat,lng,address,city,website,opening_hours,indoor,has_playground,name_zh,source_url,region,last_verified,attributes')
   assert.match(SELECT_SQL, /status = 'approved'/)
   assert.match(SELECT_SQL, /source_type = 'osm'/)
+  assert.match(SELECT_SQL, /json_each/)
+  assert.match(README_TEXT, /osm/)
   assert.match(README_TEXT, /Derived Database/)
   assert.match(README_TEXT, /© OpenStreetMap contributors/)
   assert.match(README_TEXT, /start(s)? with =, \+, - or @.*leading apostrophe/)
   assert.match(README_TEXT, /https:\/\/opendatacommons\.org\/licenses\/odbl\/1-0\//)
+})
+
+test('osmAttributes keeps only the OSM-derived keys', () => {
+  assert.deepEqual(osmAttributes({ photo_candidate: { title: 'A' }, phone: '123', designation: 'x', sources: ['imls', 'osm'] }), { photo_candidate: { title: 'A' } })
+  assert.equal(osmAttributes({ phone: '123' }), null)
+  assert.deepEqual(osmAttributes('{"photo_candidate":{"title":"B"},"phone":"123"}'), { photo_candidate: { title: 'B' } })
+  assert.equal(osmAttributes(null), null)
+})
+
+test('rowHasOsm matches by source_type or by attributes.sources', () => {
+  assert.equal(rowHasOsm({ source_type: 'osm', attributes: null }), true)
+  assert.equal(rowHasOsm({ source_type: 'imls', attributes: { sources: ['imls', 'osm'] } }), true)
+  assert.equal(rowHasOsm({ source_type: 'imls', attributes: { sources: ['imls'] } }), false)
+  assert.equal(rowHasOsm({ source_type: 'imls', attributes: '{"sources":["osm"]}' }), true)
+  assert.equal(rowHasOsm({ source_type: 'imls', attributes: null }), false)
 })

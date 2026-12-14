@@ -25,6 +25,10 @@ export function useFocusTrap(
 
   useEffect(() => {
     if (!open) return
+    // Remember the element that opened the dialog — closing must hand focus
+    // back to it (e.g. the picker button that summoned the overlay) instead
+    // of leaving focus on a removed node or dropping it at <body>.
+    const trigger = document.activeElement as HTMLElement | null
     ref.current?.focus()
 
     const key = (e: KeyboardEvent) => {
@@ -62,6 +66,11 @@ export function useFocusTrap(
       }
     }
     document.addEventListener('keydown', key)
-    return () => document.removeEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('keydown', key)
+      // Restore focus to the trigger only if it's still in the document —
+      // the trigger may have been unmounted (e.g. its parent went away).
+      if (trigger && document.contains(trigger)) trigger.focus()
+    }
   }, [open, ref])
 }

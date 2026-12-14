@@ -57,3 +57,24 @@ test('a category outside the vocabulary (the dropped event category) is rejected
   assert.notEqual(res.status, 0)
   assert.match(res.stderr, /unknown categor/)
 })
+
+test('a 200 response with a remark is treated as a timeout, never cached or checkpointed', () => {
+  const truncated = resolve(HERE, 'fixtures/overpass-waterplay-seattle-truncated.json')
+  const outDir = fs.mkdtempSync(resolve(os.tmpdir(), 'osm-'))
+  try {
+    const res = spawnSync(process.execPath, [SCRIPT, '--categories', 'waterplay', '--metro', 'seattle', '--cooldown-ms', '0', '--max-depth', '0', '--out', outDir], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, OSM_NATIONAL_FIXTURE: truncated },
+    })
+    assert.equal(res.status, 0, res.stderr)
+    assert.match(res.stdout, /truncated response/)
+    assert.match(res.stdout, /NOT checkpointed/)
+    // Nothing cached, nothing written.
+    assert.ok(!fs.existsSync(resolve(outDir, 'checkpoint.json')), 'checkpoint must not be written')
+    assert.ok(!fs.existsSync(resolve(outDir, 'seattle.sql')), 'SQL file must not be written')
+    assert.ok(!fs.existsSync(resolve(outDir, '.cache')), 'cache must not be written')
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true })
+  }
+})

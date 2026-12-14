@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Category } from '@shared/types'
 import { CATEGORIES, categoryLabel, getCategoryEmoji } from '@/config/categories'
@@ -61,28 +61,40 @@ function SearchField({ desktop, autoFocus, dropUp, onCollapse }: { desktop: bool
   // text never reaches it. Place/activity matching below stays live per key.
   const [submittedQ, setSubmittedQ] = useState('')
   const { data: geo } = useGeocodeQuery(submittedQ)
-  const { setFlyTo, setSearchMarker } = useMapStore()
+  // Select only the two actions — a whole-store subscription would re-render
+  // the search field on every map camera frame.
+  const setFlyTo = useMapStore((s) => s.setFlyTo)
+  const setSearchMarker = useMapStore((s) => s.setSearchMarker)
   const setNearby = useFiltersStore((s) => s.setNearby)
   const listboxId = useId()
   const optionId = (idx: number) => `${listboxId}-option-${idx}`
   const listRef = useRef<HTMLDivElement>(null)
 
-  const items = itemsData?.items ?? []
+  const items = useMemo(() => itemsData?.items ?? [], [itemsData])
   // Places: name-substring match, as before — but across BOTH titles (#692).
   // A bilingual reader types whichever name comes to mind, and the English one
   // is what's printed on the building, so matching only the displayed string
   // would make a venue findable in one language and invisible in the other.
-  const itemMatches = items
-    .filter((i) => q.length >= 2 && titleHaystack(i).some((n) => n.toLowerCase().includes(q.toLowerCase())))
-    .slice(0, 4)
-  const itemMatchIds = new Set(itemMatches.map((i) => i.id))
+  // Memoized: the whole field re-renders on every store keystroke-adjacent
+  // update, and rescanning ~5,500 items on each is wasteful. Recompute only
+  // when the items or the query change.
+  const itemMatches = useMemo(
+    () => items
+      .filter((i) => q.length >= 2 && titleHaystack(i).some((n) => n.toLowerCase().includes(q.toLowerCase())))
+      .slice(0, 4),
+    [items, q],
+  )
+  const itemMatchIds = useMemo(() => new Set(itemMatches.map((i) => i.id)), [itemMatches])
   // Activities (issue #212): category/type/synonym keyword matches — "trampoline",
   // "storytime", "free indoor" — for items that didn't already surface as a
   // Place (a literal name hit). Fuzzy matching stays over the already-loaded
   // `ListItem` fields only (no `description` — it isn't in this payload).
-  const activityMatches = items
-    .filter((i) => q.length >= 2 && !itemMatchIds.has(i.id) && matchesActivity(i, q, categoryLabel))
-    .slice(0, 3)
+  const activityMatches = useMemo(
+    () => items
+      .filter((i) => q.length >= 2 && !itemMatchIds.has(i.id) && matchesActivity(i, q, categoryLabel))
+      .slice(0, 3),
+    [items, q, itemMatchIds],
+  )
   // Address results belong to the submitted text; once the user edits the
   // field they no longer describe it, so hide them until Enter is pressed again.
   const geoMatches = submittedQ === q.trim() ? (geo ?? []).slice(0, 3) : []

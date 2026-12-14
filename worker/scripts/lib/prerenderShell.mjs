@@ -44,7 +44,9 @@ const SITE = 'https://frolicmap.app'
  */
 function replaceTagContent(html, matcher, attr, value) {
   const re = new RegExp(`(<(?:meta|link)[^>]*${matcher}[^>]*${attr}=")[^"]*(")`, 'i')
-  return html.replace(re, `$1${esc(value)}$2`)
+  // Function replacer: a literal `$&`/`$1` in the escaped value must not be
+  // interpreted as a pattern.
+  return html.replace(re, (_m, pre, post) => `${pre}${esc(value)}${post}`)
 }
 
 /** Tags the rewrite depends on. Missing any means a silently wrong page. */
@@ -215,8 +217,8 @@ export function renderCityShell({
     : enCityDescription(name)
 
   let html = shell
-  if (loc) html = html.replace(/<html lang="[^"]*"/, `<html lang="${loc.htmlLang}"`)
-  html = html.replace(/<title>[^<]*<\/title>/, `<title>${esc(title)}</title>`)
+  if (loc) html = html.replace(/<html lang="[^"]*"/, () => `<html lang="${loc.htmlLang}"`)
+  html = html.replace(/<title>[^<]*<\/title>/, () => `<title>${esc(title)}</title>`)
   html = replaceTagContent(html, 'name="description"', 'content', description)
   html = replaceTagContent(html, 'rel="canonical"', 'href', url)
   html = replaceTagContent(html, 'property="og:title"', 'content', title)
@@ -247,7 +249,7 @@ export function renderCityShell({
   // zh-Hans, x-default → English), placed right after the canonical link.
   html = html.replace(
     /(<link\s+rel="canonical"[^>]*>)/i,
-    `$1\n${hreflangLinks(enPath)}`,
+    (m) => `${m}\n${hreflangLinks(enPath)}`,
   )
   const jsonLd = JSON.stringify(
     [
@@ -267,11 +269,11 @@ export function renderCityShell({
   ).replace(/</g, '\\u003c')
   html = html.replace(
     /<script type="application\/ld\+json">[\s\S]*?<\/script>/i,
-    `<script type="application/ld+json">${jsonLd}</script>`,
+    () => `<script type="application/ld+json">${jsonLd}</script>`,
   )
   html = html.replace(
     '<div id="root"></div>',
-    `<div id="root">${cityFallbackHtml({ metro, categoryLinks, nearbyMetros, loc })}</div>`,
+    () => `<div id="root">${cityFallbackHtml({ metro, categoryLinks, nearbyMetros, loc })}</div>`,
   )
   return { path, html }
 }

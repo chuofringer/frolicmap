@@ -120,3 +120,10 @@ describe('splitBboxNS / bboxHeightDeg (#253)', () => {
     expect(bboxHeightDeg(tall)).toBeGreaterThan(TALL_BBOX_SPLIT_THRESHOLD_DEG)
   })
 })
+
+describe('resolvePhotoCandidateFromTags — invalid percent escapes', () => {
+  it('returns null when the image tag cannot be decoded', () => {
+    expect(resolvePhotoCandidateFromTags({ image: 'https://commons.wikimedia.org/wiki/File:100%_fun.jpg' })).toBeNull()
+    expect(resolvePhotoCandidateFromTags({ image: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/100%_fun.jpg' })).toBeNull()
+  })
+})

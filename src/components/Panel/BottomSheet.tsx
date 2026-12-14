@@ -60,10 +60,44 @@ export function BottomSheet() {
     return () => { cancelAnimationFrame(raf); probe.remove() }
   }, [])
 
-  // Focus the sheet on open (a11y entry point). DetailOverlay keys this
-  // component on the selected id, so a new pin remounts it — snap resets to the
-  // 'half' default and copied/drag state reset — without an id-change effect.
-  useEffect(() => { sheetRef.current?.focus() }, [])
+  // Focus the sheet once its content is actually rendered — it returns null
+  // until the place data has loaded (e.g. a ?item= deep link), so a focus on
+  // mount is a no-op in that case. DetailOverlay keys this component on the
+  // selected id, so a new pin remounts it — snap resets to the 'half' default
+  // and copied/drag state reset — without an id-change effect.
+  // Only the first render with data captures the trigger — d's identity can
+  // change later (e.g. hours resolving) and must not re-focus mid-interaction.
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const surfaceRef = useRef<HTMLElement | null>(null)
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!d || focused.current) return
+    focused.current = true
+    triggerRef.current = document.activeElement as HTMLElement | null
+    surfaceRef.current = sheetRef.current
+    sheetRef.current?.focus()
+  }, [d])
+
+  // Return focus to whatever opened the surface when it closes — but only
+  // when the surface is actually closing. A sibling switch or a media-query
+  // flip also unmounts it (it is keyed on the selected id and swaps desktop
+  // for sheet), and restoring focus there would yank focus back to the old
+  // pin while the user is interacting with the new surface. When the panel
+  // unmounts because the user closed it, only restore focus when the focus
+  // is inside the surface (or at <body>): if the user moved focus somewhere
+  // else (e.g. the search bar), leaving it where they are is correct.
+  useEffect(() => {
+    return () => {
+      const t = triggerRef.current
+      if (!t || !document.contains(t)) return
+      // `selectedId` is null only on an actual close — a swap keeps it set.
+      if (useMapStore.getState().selectedId !== null) return
+      const active = document.activeElement
+      const surface = surfaceRef.current
+      if (active && active !== document.body && surface && !surface.contains(active)) return
+      t.focus()
+    }
+  }, [])
 
   // Collapse to peek when the user starts a map gesture. At the half snap the
   // sheet owns the bottom ~52% of the screen, so a natural pinch often lands

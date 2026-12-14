@@ -42,6 +42,11 @@ export interface PhotoCandidate {
 // TypeScript type-stripping, and `backfillPhotos.mjs` lives outside `shared/`.
 // Keep the two in sync by hand if either changes.
 const COMMONS_FILE_PAGE_RE = /^https?:\/\/commons\.wikimedia\.org\/wiki\/(File:[^?#]+)/i
+/** Decode a percent-escaped URL segment; null when the escape is invalid. */
+function safeDecodeURIComponent(value: string): string | null {
+  try { return decodeURIComponent(value) } catch { return null }
+}
+
 const COMMONS_UPLOAD_RE = /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/[0-9a-f]\/[0-9a-f]{2}\/([^/?#]+)$/i
 
 /**
@@ -72,9 +77,17 @@ export function resolvePhotoCandidateFromTags(
   const image = typeof tags.image === 'string' ? tags.image.trim() : ''
   if (image) {
     const pageMatch = image.match(COMMONS_FILE_PAGE_RE)
-    if (pageMatch) return { kind: 'commons', title: decodeURIComponent(pageMatch[1]) }
+    if (pageMatch) {
+      const title = safeDecodeURIComponent(pageMatch[1])
+      if (title) return { kind: 'commons', title }
+      return null
+    }
     const uploadMatch = image.match(COMMONS_UPLOAD_RE)
-    if (uploadMatch) return { kind: 'commons', title: `File:${decodeURIComponent(uploadMatch[1])}` }
+    if (uploadMatch) {
+      const title = safeDecodeURIComponent(uploadMatch[1])
+      if (title) return { kind: 'commons', title: `File:${title}` }
+      return null
+    }
   }
   return null
 }
