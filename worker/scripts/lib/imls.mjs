@@ -76,7 +76,9 @@ export const MDF_COLUMNS = {
  * Included:
  *   CMU children's museums, SCI science/technology/planetariums,
  *   NAT natural history/natural science  → `museum`
- *   ZAW zoos, aquariums, wildlife        → `aquarium` (our combined zoo/aquarium bucket)
+ *   ZAW zoos, aquariums, wildlife        → `aquarium` (the combined zoo/aquarium
+ *                                          bucket; OSM now stores zoos as `zoo`,
+ *                                          and dedup merges the two categories)
  *   BOT arboretums, botanical gardens,
  *       nature centers                   → `park` (outdoor destination, not an indoor exhibit hall)
  *
