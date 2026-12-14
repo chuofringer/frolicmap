@@ -11,12 +11,17 @@ import { basemapSupports3D } from '@/config/mapStyle'
 export function use3DToggle() {
   const mapRef = useMapStore((s) => s.mapInstance)
   const basemap = useMapStore((s) => s.basemap)
-  const [pitch, setPitch] = useState(0)
+  // Store a boolean, not the raw pitch — every pitch frame (a camera move
+  // emits dozens per second) would otherwise re-render both toggle buttons.
+  // Lazy initial state reads the live map: a freshly mounted toggle starts at
+  // 0 in React state even when the map is already tilted (e.g. mounted after
+  // the map loaded or after a deep-link easeTo).
+  const [is3D, setIs3D] = useState(() => (mapRef ? mapRef.getMap().getPitch() > 5 : false))
 
   useEffect(() => {
     if (!mapRef) return
     const map = mapRef.getMap()
-    const onPitch = () => setPitch(map.getPitch())
+    const onPitch = () => setIs3D(map.getPitch() > 5)
     map.on('pitch', onPitch)
     return () => { map.off('pitch', onPitch) }
   }, [mapRef])
@@ -28,5 +33,5 @@ export function use3DToggle() {
     m.easeTo({ pitch: isFlat ? 60 : 0, duration: 400 })
   }
 
-  return { is3D: pitch > 5, supports3D: basemapSupports3D(basemap), toggle3D }
+  return { is3D, supports3D: basemapSupports3D(basemap), toggle3D }
 }

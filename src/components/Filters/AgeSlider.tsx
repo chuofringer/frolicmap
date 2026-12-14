@@ -5,7 +5,9 @@ import { useFiltersStore } from '@/stores/useFiltersStore'
 const MAX_AGE = 18
 
 export function AgeSlider() {
-  const { ageMin, ageMax, setAge } = useFiltersStore()
+  const ageMin = useFiltersStore((s) => s.ageMin)
+  const ageMax = useFiltersStore((s) => s.ageMax)
+  const setAge = useFiltersStore((s) => s.setAge)
   const { t } = useTranslation()
   const [minStr, setMinStr] = useState(String(ageMin))
   const [maxStr, setMaxStr] = useState(String(ageMax))
