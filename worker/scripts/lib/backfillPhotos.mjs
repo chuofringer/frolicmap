@@ -61,6 +61,11 @@ const COMMONS_UPLOAD_RE = /^https?:\/\/upload\.wikimedia\.org\/wikipedia\/common
  * resolvable to one specific file (a `Category:` value, a non-Commons image
  * host), or `null` when neither tag is present at all.
  */
+/** Decode a percent-escaped URL segment; null when the escape is invalid. */
+function safeDecodeURIComponent(value) {
+  try { return decodeURIComponent(value) } catch { return null }
+}
+
 export function resolveCommonsTitle(tags) {
   if (!tags || typeof tags !== 'object') return null
 
@@ -76,9 +81,17 @@ export function resolveCommonsTitle(tags) {
   const image = typeof tags.image === 'string' ? tags.image.trim() : ''
   if (image) {
     const pageMatch = image.match(COMMONS_FILE_PAGE_RE)
-    if (pageMatch) return { title: decodeURIComponent(pageMatch[1]), tagUsed: 'image' }
+    if (pageMatch) {
+      const title = safeDecodeURIComponent(pageMatch[1])
+      if (title) return { title, tagUsed: 'image' }
+      return { skip: `image tag "${image}" has an invalid percent escape — skipping` }
+    }
     const uploadMatch = image.match(COMMONS_UPLOAD_RE)
-    if (uploadMatch) return { title: `File:${decodeURIComponent(uploadMatch[1])}`, tagUsed: 'image' }
+    if (uploadMatch) {
+      const title = safeDecodeURIComponent(uploadMatch[1])
+      if (title) return { title: `File:${title}`, tagUsed: 'image' }
+      return { skip: `image tag "${image}" has an invalid percent escape — skipping` }
+    }
     return { skip: `image tag "${image}" is not a Wikimedia Commons URL — not a license-safe source, skipping` }
   }
 
