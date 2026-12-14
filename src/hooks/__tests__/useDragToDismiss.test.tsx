@@ -17,7 +17,7 @@ describe('useDragToDismiss', () => {
     const { result } = renderHook(() => useDragToDismiss(onDismiss, 100))
     act(() => result.current.grabberProps.onPointerDown(fire({ clientY: 0 }) as never))
     act(() => result.current.grabberProps.onPointerMove(fire({ clientY: 150 }) as never))
-    act(() => result.current.grabberProps.onPointerUp(fire({}) as never))
+    act(() => result.current.grabberProps.onPointerUp())
     expect(onDismiss).toHaveBeenCalledOnce()
   })
 
@@ -26,7 +26,7 @@ describe('useDragToDismiss', () => {
     const { result } = renderHook(() => useDragToDismiss(onDismiss, 100))
     act(() => result.current.grabberProps.onPointerDown(fire({ clientY: 0 }) as never))
     act(() => result.current.grabberProps.onPointerMove(fire({ clientY: 150 }) as never))
-    act(() => result.current.grabberProps.onPointerCancel(fire({}) as never))
+    act(() => result.current.grabberProps.onPointerCancel())
     expect(onDismiss).not.toHaveBeenCalled()
     expect(result.current.offset).toBe(0)
     expect(result.current.dragging).toBe(false)
