@@ -9,7 +9,11 @@
  * files; it never writes to any database.
  *
  * Output (relative to the repo root, git-ignored via /data/):
- *   data/export/items-osm.csv   every status='approved' row with source_type='osm'
+ *   data/export/items-osm.csv   every status='approved' row that carries OSM
+ *                              data — source_type='osm', or an attributes.sources
+ *                              list that includes 'osm' (dedup merges copy OSM
+ *                              values onto other-source rows, so those rows
+ *                              must be exported too)
  *   data/export/README.txt      licence + attribution notice
  *
  * HOW TO RUN
@@ -20,7 +24,9 @@
  *   3. Publish data/export/ wherever the ODbL notice should live (the README.txt
  *      travels with the CSV).
  *
- * Columns: id,name,category,lat,lng,address,website,source_url,region,last_verified
+ * Columns: id,name,category,lat,lng,address,city,website,opening_hours,indoor,has_playground,name_zh,source_url,region,last_verified,attributes
+ * (attributes carries only the OSM-derived parts — e.g. photo_candidate; the
+ *  non-OSM keys live under other licences and are not exported.)
  *
  * Needs `npx wrangler` available under worker/. Plain Node, no TypeScript.
  */
@@ -36,10 +42,38 @@ const REPO_ROOT = path.resolve(__dirname, '../..')
 const WORKER_DIR = path.join(REPO_ROOT, 'worker')
 const OUT_DIR = path.join(REPO_ROOT, 'data', 'export')
 
-export const COLUMNS = ['id', 'name', 'category', 'lat', 'lng', 'address', 'website', 'source_url', 'region', 'last_verified']
+export const COLUMNS = [
+  'id', 'name', 'category', 'lat', 'lng', 'address', 'city', 'website',
+  'opening_hours', 'indoor', 'has_playground', 'name_zh',
+  'source_url', 'region', 'last_verified', 'attributes',
+]
 
 export const SELECT_SQL =
-  `SELECT ${COLUMNS.join(', ')} FROM items WHERE status = 'approved' AND source_type = 'osm' ORDER BY id`
+  `SELECT source_type, ${COLUMNS.join(', ')} FROM items WHERE status = 'approved' AND (source_type = 'osm' OR EXISTS (SELECT 1 FROM json_each(COALESCE(attributes, '{}'), '$.sources') WHERE value = 'osm')) ORDER BY id`
+
+// Attribute keys only OSM can author (via overpassElementToItem). Anything
+// else in `attributes` belongs to another source's licence and stays out.
+export const OSM_ATTRIBUTE_KEYS = ['photo_candidate']
+
+/** Keep only the OSM-derived parts of a row's attributes object. */
+export function osmAttributes(attrs) {
+  const parsed = typeof attrs === 'string' ? JSON.parse(attrs) : attrs
+  if (!parsed || typeof parsed !== 'object') return null
+  const out = {}
+  for (const k of OSM_ATTRIBUTE_KEYS) if (parsed[k] != null) out[k] = parsed[k]
+  return Object.keys(out).length ? out : null
+}
+
+/** True when a row carries OSM data — either as its source or via a dedup merge. */
+export function rowHasOsm(row) {
+  if (row.source_type === 'osm') return true
+  try {
+    const parsed = typeof row.attributes === 'string' ? JSON.parse(row.attributes) : row.attributes
+    return Array.isArray(parsed?.sources) && parsed.sources.includes('osm')
+  } catch {
+    return false
+  }
+}
 
 export const README_TEXT = `frolicmap.app: OpenStreetMap-derived places (items-osm.csv)
 
@@ -52,11 +86,17 @@ OpenStreetMap copyright and licence: https://www.openstreetmap.org/copyright
 If you use, adapt or redistribute this data you must keep the attribution above
 and share any Derived Database you publish under the same licence (ODbL 1.0).
 
-Contents: every approved place on frolicmap.app that was imported from
-OpenStreetMap (source_type = 'osm'). Columns:
+Contents: every approved place on frolicmap.app that carries OpenStreetMap
+data — rows imported from OSM, plus rows from other sources whose attributes
+record an 'osm' provenance entry (dedup copies OSM-derived values — address,
+website, opening hours, photo, city, name and attributes — onto those
+winners, so those rows are OSM-derived too). Columns:
 ${COLUMNS.join(',')}
+The attributes column carries only the OSM-derived parts of the attributes
+(photo_candidate); keys from other sources (with their own licences) are not
+exported.
 Empty cells mean the value is unknown. last_verified is an ISO 8601 timestamp.
-Rows from other sources (with their own licences) are not included.
+Rows with no OSM provenance (with their own licences) are not included.
 Cells whose text starts with =, +, - or @ (other than plain numbers such as lat/lng) carry a leading apostrophe for spreadsheet safety.
 `
 
@@ -122,6 +162,8 @@ function d1(sql, remote) {
 function main() {
   const args = parseArgs(process.argv.slice(2))
   const rows = d1(SELECT_SQL, args.remote)
+    .filter(rowHasOsm)
+    .map((r) => ({ ...r, attributes: osmAttributes(r.attributes) ? JSON.stringify(osmAttributes(r.attributes)) : null }))
   mkdirSync(OUT_DIR, { recursive: true })
   writeFileSync(path.join(OUT_DIR, 'items-osm.csv'), toCsv(rows))
   writeFileSync(path.join(OUT_DIR, 'README.txt'), README_TEXT)
