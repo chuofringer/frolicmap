@@ -21,6 +21,7 @@
 
 import { esc } from './seedSql.mjs'
 import { isAllowedPhotoUrl } from '../../../shared/photoHost.ts'
+import { parseOverpassResponse } from '../../../shared/osm.ts'
 
 /**
  * Parse `osm-{type}-{id}` (the id shape `shared/osm.ts::overpassElementToItem`
@@ -306,4 +307,126 @@ export function chunk(arr, size) {
   const out = []
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size))
   return out
+}
+
+/**
+ * Fetch tags for one batch of OSM elements via Overpass. Returns a Map keyed
+ * by `type-id`, or null on a transient failure (network error / non-OK status
+ * / non-JSON body) so the caller can skip the whole batch WITHOUT caching null
+ * tags — a null-tags cache entry would make the batch look permanently missed
+ * on re-run.
+ *
+ * `fetchImpl` is injectable for tests; defaults to the global fetch.
+ */
+export async function fetchOverpassTagsBatch(elements, { fetchImpl = fetch, userAgent, url } = {}) {
+  const query = buildOverpassTagsQuery(elements)
+  if (!query) return new Map()
+  let res
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'User-Agent': userAgent, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `data=${encodeURIComponent(query)}`,
+    })
+  } catch (err) {
+    console.error(`  Overpass network error: ${err.message}`)
+    return null
+  }
+  if (!res.ok) {
+    console.error(`  Overpass returned ${res.status}; skipping this batch`)
+    return null
+  }
+  let body
+  try {
+    body = await res.json()
+  } catch (err) {
+    console.error(`  Overpass returned non-JSON body: ${err.message}`)
+    return null
+  }
+  // Overpass answers 200 with a `remark` when a query times out or runs out of
+  // memory; the elements are then partial, so an absent one is not a miss.
+  const { elements: found, remark } = parseOverpassResponse(body)
+  if (remark) {
+    console.error(`  Overpass returned a partial result (${remark}); skipping this batch`)
+    return null
+  }
+  const out = new Map()
+  for (const el of found) {
+    out.set(`${el.type}-${el.id}`, el.tags ?? {})
+  }
+  return out
+}
+
+/**
+ * Look up + verify one Commons candidate.
+ * Returns { ok: true, url, attribution } on success, or an { ok: false, ... }
+ * tagged result:
+ *   - transient: true/false — network errors, 429, and 5xx are transient
+ *     (never written to the cache, so a re-run retries them); a genuinely
+ *     missing file or a verification failure on a definitive response is not
+ *     transient and IS cached as a miss
+ *   - notAllowed: true — the resolved URL is off the allow-list; the URL is
+ *     checked BEFORE it is fetched, so this never reaches the verify fetch
+ *
+ * `fetchImpl` is injectable for tests; defaults to the global fetch.
+ */
+export async function resolveAndVerify(candidate, { fetchImpl = fetch, userAgent } = {}) {
+  let res
+  try {
+    res = await fetchImpl(commonsImageInfoUrl(candidate.title), { headers: { 'User-Agent': userAgent } })
+  } catch (err) {
+    console.error(`  Commons API network error for "${candidate.title}": ${err.message}`)
+    return { ok: false, transient: true }
+  }
+  if (!res.ok) {
+    const transient = res.status === 429 || res.status >= 500
+    console.error(`  Commons API returned ${res.status} for "${candidate.title}"; skipping`)
+    return { ok: false, transient }
+  }
+  let body
+  try {
+    body = await res.json()
+  } catch (err) {
+    console.error(`  Commons API returned non-JSON body for "${candidate.title}": ${err.message}`)
+    return { ok: false, transient: true }
+  }
+  // MediaWiki reports rate limits and server trouble as a 200 with an `error`
+  // body. That says nothing about whether the file exists.
+  if (body?.error) {
+    console.error(`  Commons API error "${body.error.code}" for "${candidate.title}"; skipping`)
+    return { ok: false, transient: true }
+  }
+  const page = body?.query?.pages?.[0]
+  const parsed = parseCommonsPage(page)
+  if (!parsed) {
+    console.error(`  no usable imageinfo for "${candidate.title}"; skipping`)
+    return { ok: false, transient: false }
+  }
+
+  // The allow-list is checked BEFORE the URL is fetched: an untrusted host
+  // must never leak the viewer's request, and no verification fetch should
+  // happen for it.
+  if (!isAllowedPhotoUrl(parsed.url)) {
+    console.error(`  resolved URL "${parsed.url}" is not on the Wikimedia allow-list; skipping`)
+    return { ok: false, notAllowed: true }
+  }
+
+  // Verify the actual media URL is a live, fetchable image — never trust the
+  // API response alone.
+  let verifyRes
+  try {
+    verifyRes = await fetchImpl(parsed.url, { headers: { 'User-Agent': userAgent } })
+  } catch (err) {
+    console.error(`  verification network error for ${parsed.url}: ${err.message}`)
+    return { ok: false, transient: true }
+  }
+  if (verifyRes.status !== 200 || !isImageContentType(verifyRes.headers.get('content-type'))) {
+    // A 429/5xx on the verify fetch is a temporary condition — retry, don't
+    // record a permanent miss. A definitive failure (404, wrong content-type
+    // on a 200) is genuine and cached.
+    const transient = verifyRes.status === 429 || verifyRes.status >= 500
+    console.error(`  verification failed for ${parsed.url} (status ${verifyRes.status}, content-type ${verifyRes.headers.get('content-type')}); skipping`)
+    return { ok: false, transient }
+  }
+  return { ok: true, url: parsed.url, attribution: parsed.attribution }
 }

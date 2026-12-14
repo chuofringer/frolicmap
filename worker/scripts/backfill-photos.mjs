@@ -98,9 +98,10 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync } fr
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  parseOsmItemId, buildOverpassTagsQuery, resolveCommonsTitle, commonsImageInfoUrl,
-  parseCommonsPage, buildGuardedPhotoUpdate, isImageContentType, assertInputRows, chunk,
+  parseOsmItemId, resolveCommonsTitle,
+  buildGuardedPhotoUpdate, assertInputRows, chunk,
   parseAttributesPhotoCandidate,
+  fetchOverpassTagsBatch, resolveAndVerify,
 } from './lib/backfillPhotos.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -191,70 +192,6 @@ function loadJsonlCache(cachePath) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** Fetch tags for one batch of OSM elements via Overpass. Returns a Map keyed by "type-id". */
-async function fetchOverpassTagsBatch(elements) {
-  const query = buildOverpassTagsQuery(elements)
-  if (!query) return new Map()
-  let res
-  try {
-    res = await fetch(OVERPASS_URL, {
-      method: 'POST',
-      headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: `data=${encodeURIComponent(query)}`,
-    })
-  } catch (err) {
-    console.error(`  Overpass network error: ${err.message}`)
-    return new Map()
-  }
-  if (!res.ok) {
-    console.error(`  Overpass returned ${res.status}; skipping this batch`)
-    return new Map()
-  }
-  const body = await res.json()
-  const out = new Map()
-  for (const el of body.elements ?? []) {
-    out.set(`${el.type}-${el.id}`, el.tags ?? {})
-  }
-  return out
-}
-
-/** Look up + verify one Commons candidate. Returns {url, attribution} or null. */
-async function resolveAndVerify(candidate) {
-  let res
-  try {
-    res = await fetch(commonsImageInfoUrl(candidate.title), { headers: { 'User-Agent': USER_AGENT } })
-  } catch (err) {
-    console.error(`  Commons API network error for "${candidate.title}": ${err.message}`)
-    return null
-  }
-  if (!res.ok) {
-    console.error(`  Commons API returned ${res.status} for "${candidate.title}"; skipping`)
-    return null
-  }
-  const body = await res.json()
-  const page = body?.query?.pages?.[0]
-  const parsed = parseCommonsPage(page)
-  if (!parsed) {
-    console.error(`  no usable imageinfo for "${candidate.title}"; skipping`)
-    return null
-  }
-
-  // Verify the actual media URL is a live, fetchable image — never trust the
-  // API response alone.
-  let verifyRes
-  try {
-    verifyRes = await fetch(parsed.url, { headers: { 'User-Agent': USER_AGENT } })
-  } catch (err) {
-    console.error(`  verification network error for ${parsed.url}: ${err.message}`)
-    return null
-  }
-  if (verifyRes.status !== 200 || !isImageContentType(verifyRes.headers.get('content-type'))) {
-    console.error(`  verification failed for ${parsed.url} (status ${verifyRes.status}, content-type ${verifyRes.headers.get('content-type')}); skipping`)
-    return null
-  }
-  return parsed
-}
-
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   mkdirSync(OUT_DIR, { recursive: true })
@@ -287,11 +224,19 @@ async function main() {
   console.error(`Attribute-resolved (no Overpass needed): ${parsed.length - needsOverpass.length}`)
   console.error(`Overpass batches to fetch: ${batches.length} (cache hits: ${toFetch.length < needsOverpass.length ? needsOverpass.length - toFetch.length : 0})`)
   let lastOverpassAt = 0
+  const overpassFailedKeys = new Set()
   for (const batch of batches) {
     const wait = OVERPASS_MIN_INTERVAL_MS - (Date.now() - lastOverpassAt)
     if (wait > 0) await sleep(wait)
-    const tagsByKey = await fetchOverpassTagsBatch(batch)
+    const tagsByKey = await fetchOverpassTagsBatch(batch, { userAgent: USER_AGENT, url: OVERPASS_URL })
     lastOverpassAt = Date.now()
+    if (tagsByKey === null) {
+      // Transient failure: skip every element in the batch WITHOUT writing a
+      // cache entry — a null-tags entry would make them look permanently
+      // missed on re-run.
+      for (const el of batch) overpassFailedKeys.add(`${el.type}-${el.id}`)
+      continue
+    }
     for (const el of batch) {
       const key = `${el.type}-${el.id}`
       const tags = tagsByKey.get(key) ?? null // null = element vanished from OSM since ingest
@@ -309,9 +254,18 @@ async function main() {
   let skippedAmbiguous = 0
   let skippedUnverified = 0
   let skippedUntrustedUrl = 0
+  let skippedTransient = 0
   let lastCommonsAt = 0
 
   for (const { row, el, attrCandidate } of parsed) {
+    // A row whose Overpass batch failed is not cached and not counted as a
+    // miss — it is retried on the next run.
+    if (!attrCandidate && el && overpassFailedKeys.has(`${el.type}-${el.id}`)) {
+      skippedTransient++
+      reportRows.push([row.id, 'skip', 'Overpass batch failed — not cached, will retry'])
+      continue
+    }
+
     let candidate
     if (attrCandidate) {
       candidate = attrCandidate
@@ -325,15 +279,34 @@ async function main() {
     let commonsResult
     const cacheKey = candidate.title
     if (commonsCache.has(cacheKey)) {
+      // Only genuine results are ever cached (resolved or genuine miss=null).
       commonsResult = commonsCache.get(cacheKey).result
     } else {
       const wait = COMMONS_MIN_INTERVAL_MS - (Date.now() - lastCommonsAt)
       if (wait > 0) await sleep(wait)
-      commonsResult = await resolveAndVerify(candidate)
+      const result = await resolveAndVerify(candidate, { userAgent: USER_AGENT })
       lastCommonsAt = Date.now()
-      const rec = { key: cacheKey, result: commonsResult }
-      commonsCache.set(cacheKey, rec)
-      appendFileSync(COMMONS_CACHE_PATH, JSON.stringify(rec) + '\n')
+      if (result.ok) {
+        commonsResult = { url: result.url, attribution: result.attribution }
+        const rec = { key: cacheKey, result: commonsResult }
+        commonsCache.set(cacheKey, rec)
+        appendFileSync(COMMONS_CACHE_PATH, JSON.stringify(rec) + '\n')
+      } else if (result.notAllowed) {
+        skippedUntrustedUrl++
+        reportRows.push([row.id, 'skip', `resolved URL is not on the Wikimedia allow-list for "${candidate.title}"`])
+        continue
+      } else if (result.transient) {
+        // 429/5xx/network: NOT cached — a re-run retries this title.
+        skippedTransient++
+        reportRows.push([row.id, 'skip', `Commons lookup failed (temporary) for "${candidate.title}" — not cached, will retry`])
+        continue
+      } else {
+        // Genuine miss (missing/redlink page, verification failure).
+        commonsResult = null
+        const rec = { key: cacheKey, result: null }
+        commonsCache.set(cacheKey, rec)
+        appendFileSync(COMMONS_CACHE_PATH, JSON.stringify(rec) + '\n')
+      }
     }
 
     if (!commonsResult) {
@@ -358,7 +331,7 @@ async function main() {
   const csv = ['id,verdict,detail', ...reportRows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n')
   writeFileSync(path.join(OUT_DIR, 'photos-report.csv'), csv + '\n')
 
-  console.error(`Resolved: ${resolved}  |  skip (no tag): ${skippedNoTag}  |  skip (ambiguous/untrusted): ${skippedAmbiguous}  |  skip (unverified): ${skippedUnverified}  |  skip (url not allowed): ${skippedUntrustedUrl}`)
+  console.error(`Resolved: ${resolved}  |  skip (no tag): ${skippedNoTag}  |  skip (ambiguous/untrusted): ${skippedAmbiguous}  |  skip (unverified): ${skippedUnverified}  |  skip (url not allowed): ${skippedUntrustedUrl}  |  skip (transient, not cached): ${skippedTransient}`)
   console.error(`Wrote ${batchesOut.length} SQL batch(es) to ${OUT_DIR} and photos-report.csv`)
 }
 

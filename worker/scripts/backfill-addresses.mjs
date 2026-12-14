@@ -85,7 +85,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync } fr
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  cacheKey, formatAddress, buildUpdateStatement, chunk, assertInputRows,
+  cacheKey, buildUpdateStatement, chunk, assertInputRows, reverseGeocode,
 } from './lib/backfillAddresses.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -99,6 +99,8 @@ const NOMINATIM_URL = process.env.NOMINATIM_URL || 'https://nominatim.openstreet
 const USER_AGENT = 'frolicmap.app-address-backfill/1.0 (contact: frolicmap.official@gmail.com)'
 const MIN_INTERVAL_MS = 1100 // >= 1.1s between requests, single-threaded.
 const RETRY_BACKOFF_MS = 10_000
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const BATCH_SIZE = 500
 
 function parseArgs(argv) {
@@ -190,40 +192,6 @@ function loadCache() {
   return cache
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-/**
- * Reverse-geocode one coordinate. Returns the raw Nominatim response object,
- * or null on a hard failure after the single retry. Honours the usage policy:
- * custom UA, one retry on 429/5xx after a 10s backoff.
- */
-async function reverseGeocode(lat, lng) {
-  const url =
-    `${NOMINATIM_URL}?format=jsonv2&lat=${encodeURIComponent(lat)}` +
-    `&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let res
-    try {
-      res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept': 'application/json' } })
-    } catch (err) {
-      if (attempt === 0) { await sleep(RETRY_BACKOFF_MS); continue }
-      console.error(`  network error for ${lat},${lng}: ${err.message}`)
-      return null
-    }
-    if (res.status === 429 || res.status >= 500) {
-      if (attempt === 0) { await sleep(RETRY_BACKOFF_MS); continue }
-      console.error(`  ${res.status} for ${lat},${lng} after retry; skipping`)
-      return null
-    }
-    if (!res.ok) {
-      console.error(`  ${res.status} for ${lat},${lng}; skipping`)
-      return null
-    }
-    try { return await res.json() } catch { return null }
-  }
-  return null
-}
-
 function fmtDuration(ms) {
   const s = Math.round(ms / 1000)
   const h = Math.floor(s / 3600)
@@ -243,6 +211,7 @@ async function main() {
   const updates = []
   let geocoded = 0
   let skippedNoStreet = 0
+  let skippedTransient = 0
   let cacheHits = 0
   let networkCalls = 0
   const started = Date.now()
@@ -259,11 +228,15 @@ async function main() {
       // Rate-limit: ensure >= MIN_INTERVAL_MS since the last live request.
       const wait = MIN_INTERVAL_MS - (Date.now() - lastRequestAt)
       if (wait > 0) await sleep(wait)
-      const resp = await reverseGeocode(row.lat, row.lng)
+      const result = await reverseGeocode(row.lat, row.lng, { userAgent: USER_AGENT, baseUrl: NOMINATIM_URL, retryBackoffMs: RETRY_BACKOFF_MS })
       lastRequestAt = Date.now()
       networkCalls++
-      const address = resp ? formatAddress(resp) : null
-      rec = { key, address, at: new Date().toISOString() }
+      if (!result.ok) {
+        // Transient failure: NOT cached — a re-run retries this row.
+        skippedTransient++
+        continue
+      }
+      rec = { key, address: result.address, at: new Date().toISOString() }
       cache.set(key, rec)
       appendFileSync(CACHE_PATH, JSON.stringify(rec) + '\n') // resumable: persist every response
     }
@@ -302,6 +275,7 @@ async function main() {
   console.error('\n── Summary ──────────────────────────────')
   console.error(`  geocoded (UPDATEs emitted): ${geocoded}`)
   console.error(`  skipped (no street/road):   ${skippedNoStreet}`)
+  console.error(`  skipped (temporary failure, not cached): ${skippedTransient}`)
   console.error(`  cache hits:                 ${cacheHits}`)
   console.error(`  live Nominatim calls:       ${networkCalls}`)
   console.error(`  batches written:            ${batches.length}  (${BATCH_SIZE}/file, in ${OUT_DIR})`)

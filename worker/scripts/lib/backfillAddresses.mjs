@@ -94,3 +94,59 @@ export function assertInputRows(rows) {
   }
   return rows
 }
+
+/**
+ * Reverse-geocode one coordinate against Nominatim's reverse endpoint.
+ *
+ * Returns `{ ok: true, address }` on a real response — even when the result
+ * has no street (that is a genuine miss and IS cached) — or `{ ok: false,
+ * transient: true/false }` on a temporary failure (network error / 429 / 5xx
+ * after the single retry / 403 / non-JSON body) which must NOT be cached, so a
+ * re-run retries the row. Any OTHER HTTP status (4xx, e.g. an unusable
+ * coordinate) is a real response treated as a genuine miss.
+ *
+ * `fetchImpl`, `userAgent` and `sleep` are injectable for tests; defaults
+ * keep production behavior.
+ */
+export async function reverseGeocode(lat, lng, { fetchImpl = fetch, userAgent, baseUrl, sleep = defaultSleep, retryBackoffMs = 10_000 } = {}) {
+  const url =
+    `${baseUrl}?format=jsonv2&lat=${encodeURIComponent(lat)}` +
+    `&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let res
+    try {
+      res = await fetchImpl(url, { headers: { 'User-Agent': userAgent, 'Accept': 'application/json' } })
+    } catch (err) {
+      if (attempt === 0) { await sleep(retryBackoffMs); continue }
+      console.error(`  network error for ${lat},${lng}: ${err.message}`)
+      return { ok: false, transient: true }
+    }
+    if (res.status === 429 || res.status >= 500) {
+      if (attempt === 0) { await sleep(retryBackoffMs); continue }
+      console.error(`  ${res.status} for ${lat},${lng} after retry; skipping`)
+      return { ok: false, transient: true }
+    }
+    // Nominatim blocks a client with 403. Caching that would record every
+    // remaining place as having no address.
+    if (res.status === 403) {
+      console.error(`  403 for ${lat},${lng}; Nominatim may be blocking this client`)
+      return { ok: false, transient: true }
+    }
+    if (!res.ok) {
+      console.error(`  ${res.status} for ${lat},${lng}; skipping`)
+      return { ok: true, address: null }
+    }
+    try {
+      const parsed = await res.json()
+      return { ok: true, address: parsed ? formatAddress(parsed) : null }
+    } catch {
+      console.error(`  non-JSON response for ${lat},${lng}; skipping (treated as transient)`)
+      return { ok: false, transient: true }
+    }
+  }
+  return { ok: false, transient: true }
+}
+
+function defaultSleep(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
