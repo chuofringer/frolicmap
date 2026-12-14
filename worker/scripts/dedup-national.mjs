@@ -104,7 +104,7 @@ function selectMetros() {
 function readRegion(regionId) {
   const sql =
     'SELECT id, name, category, lat, lng, source_type, status, confidence, ' +
-    'address, website, opening_hours, description, photo_url, city, attributes ' +
+    'address, website, opening_hours, description, photo_url, photo_attribution, city, attributes ' +
     `FROM items WHERE region='${regionId}' AND status IN ('pending','approved')`
   const res = withRetry(() => {
     const r = spawnSync(

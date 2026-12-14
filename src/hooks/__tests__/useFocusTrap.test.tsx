@@ -57,3 +57,22 @@ describe('useFocusTrap', () => {
     expect(late).toHaveBeenCalledOnce()
   })
 })
+
+describe('useFocusTrap focus return', () => {
+  it('returns focus to the trigger when the dialog closes', () => {
+    function MaybeDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+      const ref = useRef<HTMLDivElement>(null)
+      useFocusTrap(ref, open, onClose)
+      if (!open) return null
+      return <div ref={ref} tabIndex={-1} data-testid="dialog"><button data-testid="btn">x</button></div>
+    }
+    const trigger = document.createElement('button')
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const { rerender, getByTestId } = render(<MaybeDialog open onClose={() => {}} />)
+    expect(document.activeElement).toBe(getByTestId('dialog'))
+    rerender(<MaybeDialog open={false} onClose={() => {}} />)
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+  })
+})

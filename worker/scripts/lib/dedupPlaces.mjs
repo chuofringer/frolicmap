@@ -115,9 +115,9 @@ const COMPATIBLE = [
   new Set(['park']),
   new Set(['playground']),
   new Set(['library']),
-  // OSM files zoos under `aquarium` (our combined bucket) while a museum-ish
-  // source may call the same institution a museum.
-  new Set(['museum', 'aquarium']),
+  // OSM files zoos under `zoo` while IMLS files the same institution as an
+  // `aquarium` (ZAW) and a museum-ish source may call it a museum.
+  new Set(['museum', 'aquarium', 'zoo']),
   new Set(['beach']),
   new Set(['hiking']),
   new Set(['campground']),
@@ -150,7 +150,7 @@ export function sourceRank(sourceType) {
 /** Richness tiebreaker — prefer the row a user learns more from. */
 function richness(r) {
   let n = 0
-  for (const f of ['address', 'website', 'opening_hours', 'description', 'photo_url']) {
+  for (const f of ['address', 'website', 'opening_hours', 'description', 'photo_url', 'photo_attribution']) {
     if (r[f]) n++
   }
   if (r.attributes && Object.keys(r.attributes).length) n++
@@ -284,10 +284,26 @@ export function mergeCluster(cluster) {
   // description, and filling it onto a fresh OSM winner would surface that
   // disclaimer on a current, approved row (deep-review finding M2). Plan
   // §2.1 row 3 grafts discipline/phone via attributes, not the disclaimer.
-  for (const f of ['address', 'website', 'opening_hours', 'photo_url', 'city']) {
+  for (const f of ['address', 'website', 'opening_hours', 'city']) {
     if (winner[f]) continue
     const donor = ordered.find((r) => r[f])
     if (donor) filled[f] = donor[f]
+  }
+  // photo_url and photo_attribution are copied together, from the same row —
+  // an attribution exists to credit a specific photo, so it must only ever
+  // travel with that photo (#40). Copying a credit from a row whose photo
+  // differs would credit the winner's photo to the wrong photographer.
+  if (!winner.photo_url) {
+    const donor = ordered.find((r) => r.photo_url)
+    if (donor) {
+      filled.photo_url = donor.photo_url
+      filled.photo_attribution = donor.photo_attribution ?? null
+    }
+  } else if (!winner.photo_attribution) {
+    // The winner has its own photo; a credit is only fillable when a loser
+    // carries the SAME photo URL — the only case where a credit can describe it.
+    const donor = ordered.find((r) => r.photo_url && r.photo_url === winner.photo_url && r.photo_attribution)
+    if (donor) filled.photo_attribution = donor.photo_attribution
   }
 
   // Name: adopt a loser's name ONLY to restore a missing category noun.

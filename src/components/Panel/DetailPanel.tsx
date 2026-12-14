@@ -39,10 +39,44 @@ export function DetailPanel() {
     return () => cancelAnimationFrame(r)
   }, [])
 
-  // Move focus to the panel on open (a11y entry point) — mirrors MetroPicker.
-  // DetailOverlay keys this component on the selected id, so a sibling switch
-  // remounts it and resets scroll/menu/copied without an id-change effect.
-  useEffect(() => { panelRef.current?.focus() }, [])
+  // Focus the panel once its content is actually rendered — the component
+  // returns null until the place data has loaded (e.g. a ?item= deep link
+  // whose detail fetch is still in flight), so focusing on mount is a no-op
+  // in that case. DetailOverlay keys this component on the selected id, so a
+  // sibling switch remounts it and resets scroll/menu/copied.
+  // Only the first render with data captures the trigger — d's identity can
+  // change later (e.g. hours resolving) and must not re-focus mid-interaction.
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const surfaceRef = useRef<HTMLElement | null>(null)
+  const focused = useRef(false)
+  useEffect(() => {
+    if (!d || focused.current) return
+    focused.current = true
+    triggerRef.current = document.activeElement as HTMLElement | null
+    surfaceRef.current = panelRef.current
+    panelRef.current?.focus()
+  }, [d])
+
+  // Return focus to whatever opened the surface when it closes — but only
+  // when the surface is actually closing. A sibling switch or a media-query
+  // flip also unmounts it (it is keyed on the selected id and swaps desktop
+  // for sheet), and restoring focus there would yank focus back to the old
+  // pin while the user is interacting with the new surface. When the panel
+  // unmounts because the user closed it, only restore focus when the focus
+  // is inside the surface (or at <body>): if the user moved focus somewhere
+  // else (e.g. the search bar), leaving it where they are is correct.
+  useEffect(() => {
+    return () => {
+      const t = triggerRef.current
+      if (!t || !document.contains(t)) return
+      // `selectedId` is null only on an actual close — a swap keeps it set.
+      if (useMapStore.getState().selectedId !== null) return
+      const active = document.activeElement
+      const surface = surfaceRef.current
+      if (active && active !== document.body && surface && !surface.contains(active)) return
+      t.focus()
+    }
+  }, [])
 
   // ESC closes the panel.
   useEffect(() => {
