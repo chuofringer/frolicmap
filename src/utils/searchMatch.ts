@@ -75,6 +75,10 @@ function synonymPredicate(tokens: string[]): ResolvedPredicate | null {
   let indoor: 0 | 1 | undefined
   let cost: 'free' | undefined
   for (const token of tokens) {
+    // Object.hasOwn, not a bare lookup: "constructor" / "toString" etc. are
+    // keys on Object.prototype, and a bare lookup would find (and "match")
+    // them — a bogus predicate that matches every item.
+    if (!Object.hasOwn(SEARCH_SYNONYMS, token)) continue
     const rule = SEARCH_SYNONYMS[token]
     if (!rule) continue
     matched = true

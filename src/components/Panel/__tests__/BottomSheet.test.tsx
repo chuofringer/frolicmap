@@ -157,6 +157,18 @@ describe('BottomSheet a11y contract', () => {
   })
 })
 
+describe('BottomSheet cancelled drag', () => {
+  it('pointer cancel snaps back and does NOT dismiss', () => {
+    render(<BottomSheet />)
+    const grabber = screen.getByRole('separator', { name: 'Drag to resize' })
+    expect(useMapStore.getState().selectedId).toBe('pg-1')
+    fireEvent.pointerDown(grabber, { pointerId: 1, clientY: 300 })
+    fireEvent.pointerMove(grabber, { pointerId: 1, clientY: 600 })
+    fireEvent.pointerCancel(grabber, { pointerId: 1 })
+    expect(useMapStore.getState().selectedId).toBe('pg-1')
+  })
+})
+
 describe('BottomSheet focus', () => {
   it('focuses the sheet once the place data loads (shared-link case)', () => {
     holder.data = null

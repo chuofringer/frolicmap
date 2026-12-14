@@ -143,7 +143,8 @@ export function BottomSheet() {
   const onPointerDown = (e: React.PointerEvent) => {
     dragStart.current = { y: e.clientY, translate: translateFor(snap) }
     setDragging(true)
-    e.currentTarget.setPointerCapture(e.pointerId)
+    // Optional-chained: jsdom (tests) doesn't implement setPointerCapture.
+    e.currentTarget.setPointerCapture?.(e.pointerId)
   }
   const onPointerMove = (e: React.PointerEvent) => {
     if (!dragStart.current) return
@@ -152,6 +153,16 @@ export function BottomSheet() {
     dragTranslateRef.current = clamped
     setDragTranslate(clamped)
   }
+  // Pointer cancel (system gesture, interrupted touch) is not a release —
+  // snap back to the current snap instead of dismissing.
+  const onPointerCancel = () => {
+    if (!dragStart.current) return
+    dragStart.current = null
+    dragTranslateRef.current = null
+    setDragging(false)
+    setDragTranslate(null)
+  }
+
   const onPointerUp = () => {
     if (!dragStart.current) return
     const current = dragTranslateRef.current ?? dragStart.current.translate
@@ -199,7 +210,7 @@ export function BottomSheet() {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
+          onPointerCancel={onPointerCancel}
           className="flex-shrink-0 flex justify-center pt-2 pb-1 cursor-grab active:cursor-grabbing touch-none"
           role="separator"
           aria-label={t('detail.dragToResize')}

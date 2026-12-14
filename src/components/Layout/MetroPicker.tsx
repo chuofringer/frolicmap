@@ -53,6 +53,12 @@ export function MetroPicker() {
   const [geoBusy, setGeoBusy] = useState(false)
   const [geoMessage, setGeoMessage] = useState<string | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  // Mirror of the open state for the geolocation callback: if the user closes
+  // the picker while a location request is in flight, the callback must not
+  // navigate away or mutate state. Effects run after commit, so this is
+  // already false by the time an async callback can fire.
+  const openRef = useRef(open)
+  useEffect(() => { openRef.current = open }, [open])
 
   // Both names resolve through the shared helper so the picker and the rest
   // of the UI can never disagree about what a city is called.
@@ -86,7 +92,11 @@ export function MetroPicker() {
     setGeoMessage(null)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        // Always clear the busy flag: the picker outlives a close, so a flag left
+        // set would keep the button disabled the next time it opens.
         setGeoBusy(false)
+        // Picker closed while the request was in flight — ignore the result.
+        if (!openRef.current) return
         const action = resolveGeoAction(current, pos.coords.latitude, pos.coords.longitude)
         if (action.kind === 'navigate') {
           storeMetroSlug(action.href.replace('/cities/', ''))
@@ -100,6 +110,7 @@ export function MetroPicker() {
       },
       (err) => {
         setGeoBusy(false)
+        if (!openRef.current) return
         setGeoMessage(
           err.code === err.PERMISSION_DENIED
             ? t('metro.geoPermissionDenied')

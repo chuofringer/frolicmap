@@ -68,6 +68,20 @@ describe('FAQOverlay content', () => {
   })
 })
 
+describe('FAQOverlay clipboard', () => {
+  it('does not throw when the clipboard API is missing', () => {
+    const orig = navigator.clipboard
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    try {
+      renderAt('/')
+      fireEvent.click(screen.getByText('frolicmap.official@gmail.com'))
+      // Nothing threw — the guarded writeText is a no-op.
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: orig })
+    }
+  })
+})
+
 describe('FAQOverlay focus trap', () => {
   it('keeps Tab inside the dialog and closes on Escape', () => {
     const onClose = vi.fn()
