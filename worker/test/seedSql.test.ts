@@ -127,6 +127,16 @@ describe('byte-budgeted chunking', () => {
   })
 })
 
+describe('num() non-finite guard', () => {
+  it('rejects NaN and Infinity so they are not written as SQL', () => {
+    expect(() => num(NaN)).toThrow(/non-finite/)
+    expect(() => num(Infinity)).toThrow(/non-finite/)
+    expect(() => num(-Infinity)).toThrow(/non-finite/)
+    expect(num(0)).toBe('0')
+    expect(num(-122.4)).toBe('-122.4')
+  })
+})
+
 describe('has_playground', () => {
   it('is written on insert and preserved when the re-import lacks it (shared clause)', () => {
     const rowSql = buildImportSql([row({ has_playground: 1 })], { headerLines: [] })

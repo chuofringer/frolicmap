@@ -13,7 +13,7 @@
 
 export function parseCsv(text) {
   // Strip a UTF-8 BOM — IMLS files ship with one, and it would otherwise
-  // become part of the first header name ("﻿STABR").
+  // become part of the first header name ("\uFEFFSTABR").
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
 
   const rows = []

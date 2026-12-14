@@ -55,7 +55,7 @@ if (!process.features.typescript && !process.env.__NPS_REEXEC) {
   process.exit(res.status ?? 1)
 }
 
-const { METROS, getMetro, metroForCoords } = await import('../../shared/metros.ts')
+const { getMetro, metroForCoords } = await import('../../shared/metros.ts')
 
 const API = 'https://developer.nps.gov/api/v1'
 // The API caps a page at 500 records; the whole park system is well under 1000,

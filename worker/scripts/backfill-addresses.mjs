@@ -79,6 +79,7 @@
  *   -h, --help           Print this and exit.
  */
 
+import { formatWranglerError, withRetry } from './lib/wranglerExec.mjs'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync } from 'node:fs'
 import path from 'node:path'
@@ -146,12 +147,15 @@ function fetchRemoteRows(metros) {
     const inList = metros.map((m) => `'${m.replace(/'/g, "''")}'`).join(',')
     sql += ` AND region IN (${inList})`
   }
-  const res = spawnSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', 'frolicmap-prod', '--remote', '--json', '--command', sql],
-    { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
-  )
-  if (res.status !== 0) throw new Error(`wrangler failed: ${(res.stderr || '').slice(0, 300)}`)
+  const res = withRetry(() => {
+    const r = spawnSync(
+      'npx',
+      ['wrangler', 'd1', 'execute', 'frolicmap-prod', '--remote', '--json', '--command', sql],
+      { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
+    )
+    if (r.status !== 0) throw new Error(formatWranglerError(r.stderr, r.status))
+    return r
+  })
   const start = res.stdout.indexOf('[')
   if (start < 0) throw new Error('no JSON in wrangler output')
   return JSON.parse(res.stdout.slice(start))[0]?.results ?? []

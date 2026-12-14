@@ -19,6 +19,7 @@
  * Run it after any OSM waterplay import + dedup pass, per metro.
  */
 
+import { formatWranglerError, withRetry } from './lib/wranglerExec.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
@@ -116,13 +117,16 @@ function selectMetros() {
 
 /** Read a region's rows out of D1 via wrangler's JSON output. */
 function readRows(sql) {
-  const res = spawnSync(
-    'npx',
-    ['wrangler', 'd1', 'execute', 'frolicmap-prod', args.remote ? '--remote' : '--local',
-      '--json', '--command', sql],
-    { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
-  )
-  if (res.status !== 0) throw new Error(`wrangler failed: ${(res.stderr || '').slice(0, 300)}`)
+  const res = withRetry(() => {
+    const r = spawnSync(
+      'npx',
+      ['wrangler', 'd1', 'execute', 'frolicmap-prod', args.remote ? '--remote' : '--local',
+        '--json', '--command', sql],
+      { cwd: WORKER_DIR, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, shell: false },
+    )
+    if (r.status !== 0) throw new Error(formatWranglerError(r.stderr, r.status))
+    return r
+  })
   // wrangler prints a banner before the JSON; take from the first bracket.
   const start = res.stdout.indexOf('[')
   if (start < 0) throw new Error('no JSON in wrangler output')
