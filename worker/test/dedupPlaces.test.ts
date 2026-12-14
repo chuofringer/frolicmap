@@ -148,6 +148,35 @@ describe('merge result', () => {
     expect(m.attributes).toMatchObject({ a: 1, acres: 351, sources: ['nps', 'osm'] })
   })
 
+  it('copies photo_url and photo_attribution together from the same loser row', () => {
+    const m = mergeCluster([
+      row({ id: 'winner-1', source_type: 'nps' }),
+      row({ id: 'loser-1', source_type: 'osm', photo_url: 'https://example.com/p.jpg', photo_attribution: 'Jane Doe / Wikimedia Commons (CC BY 4.0)' }),
+    ])
+    expect(m.filled.photo_url).toBe('https://example.com/p.jpg')
+    expect(m.filled.photo_attribution).toBe('Jane Doe / Wikimedia Commons (CC BY 4.0)')
+  })
+
+  it('does NOT credit the winner\'s photo to an unrelated photographer', () => {
+    // The winner already has its own photo: a loser's attribution belongs to
+    // that loser's photo — copying it would name the wrong photographer.
+    const m = mergeCluster([
+      row({ id: 'winner-1', source_type: 'nps', photo_url: 'https://example.com/w.jpg' }),
+      row({ id: 'loser-1', source_type: 'osm', photo_url: 'https://example.com/other.jpg', photo_attribution: 'Jane Doe / Wikimedia Commons (CC BY 4.0)' }),
+    ])
+    expect(m.filled.photo_url).toBeUndefined()
+    expect(m.filled.photo_attribution).toBeUndefined()
+  })
+
+  it('fills a missing attribution when a loser carries the same photo', () => {
+    const m = mergeCluster([
+      row({ id: 'winner-1', source_type: 'nps', photo_url: 'https://example.com/w.jpg' }),
+      row({ id: 'loser-1', source_type: 'osm', photo_url: 'https://example.com/w.jpg', photo_attribution: 'Jane Doe / Wikimedia Commons (CC BY 4.0)' }),
+    ])
+    expect(m.filled.photo_url).toBeUndefined()
+    expect(m.filled.photo_attribution).toBe('Jane Doe / Wikimedia Commons (CC BY 4.0)')
+  })
+
   it('back-fills empty winner fields from the losers', () => {
     // The NPS row wins on precedence but has no website; the OSM row does.
     expect(mergeCluster(cluster).filled.website).toBe('https://osm.example')
