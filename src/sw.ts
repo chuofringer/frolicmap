@@ -10,7 +10,7 @@
  * module, not here, so they stay testable.
  */
 import { clientsClaim } from 'workbox-core'
-import { precacheAndRoute } from 'workbox-precaching'
+import { PrecacheFallbackPlugin, precacheAndRoute } from 'workbox-precaching'
 import { registerRoute } from 'workbox-routing'
 import { CacheFirst, NetworkFirst, NetworkOnly } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
@@ -56,6 +56,12 @@ registerRoute(
       // Bounded staleness: the app shell is small and re-synced every visit,
       // so a few days is plenty — and it must not accumulate forever.
       new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 7 * 24 * 60 * 60 }),
+      // First visit (or an expired cache entry) has no navigation-cache hit.
+      // Fall back to the precached app shell so `/` still opens offline.
+      // Matched BEFORE precacheAndRoute runs; the precache only serves the
+      // static assets, so without this the route would answer `/` with a
+      // network error instead of the shell.
+      new PrecacheFallbackPlugin({ fallbackURL: '/index.html' }),
     ],
   }),
 )
@@ -104,6 +110,7 @@ registerRoute(
 
 // Precache last: every explicit route above wins, so `/` navigations hit the
 // network-first rule even though `precacheAndRoute` maps `/` to the cached
-// index.html (the ticket's fix). Precaching still gives the app its
-// offline shell for non-navigation requests when the network is unreachable.
+// index.html (the ticket's fix). The precache itself is for the assets
+// (hashed js/css/html) — offline navigations fall back to the precached
+// index.html via PrecacheFallbackPlugin in the navigation route above.
 precacheAndRoute(self.__WB_MANIFEST)
