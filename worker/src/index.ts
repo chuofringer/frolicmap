@@ -41,6 +41,12 @@ app.onError((err, c) => {
 app.get('/', (c) => c.redirect('https://frolicmap.app/', 301))
 app.route('/', publicRouter)
 
+// Unknown routes: a JSON 404, never a bare text/HTML page.
+app.notFound((c) => {
+  c.header('Cache-Control', 'no-store')
+  return c.json({ error: 'not found' }, 404)
+})
+
 export default {
   fetch: app.fetch,
 } satisfies ExportedHandler<Env>

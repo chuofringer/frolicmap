@@ -44,6 +44,12 @@ interface StoredState {
   count: number
   /** Requests admitted in the window immediately before `windowId`. */
   prevCount: number
+  /** Epoch ms of the last admitted request — how `alarm` tells a quiet key
+   *  from an active one. */
+  lastActivity: number
+  /** The window (ms) the state was stored under — lets the alarm re-check
+   *  staleness without a window-size guess. */
+  windowMs: number
 }
 
 export interface RateLimitResult {
@@ -131,21 +137,42 @@ export class RateLimiterDO {
       return { success: false, remaining: Math.max(0, Math.round(limit - estimated)), resetAt }
     }
 
-    await this.storage.put<StoredState>('state', { windowId, count: count + 1, prevCount })
+    await this.storage.put<StoredState>('state', { windowId, count: count + 1, prevCount, lastActivity: now, windowMs })
     await this.scheduleCleanup(now, windowMs)
     return { success: true, remaining: Math.max(0, Math.round(limit - estimated - 1)), resetAt }
   }
 
-  /** Push the self-cleanup alarm out on every admitted request — a key still
-   *  seeing traffic never lets the alarm fire; one that goes quiet for
-   *  `CLEANUP_WINDOW_MULTIPLE` windows lets it fire and clears its own
-   *  storage, so idle (scope, subject) pairs don't accumulate state forever
-   *  without needing any external sweep job. */
+  /**
+   * Keep the self-cleanup alarm pushed out while the key is active — but only
+   * when it is actually close to firing. Setting an alarm costs a Durable
+   * Object state write on every admitted request, so we skip the call when an
+   * alarm is already scheduled beyond one window out. A key that goes quiet
+   * for `CLEANUP_WINDOW_MULTIPLE` windows never refreshes the alarm, so it
+   * fires and clears its own storage — idle (scope, subject) pairs don't
+   * accumulate state forever without any external sweep job.
+   */
   private async scheduleCleanup(now: number, windowMs: number): Promise<void> {
+    const existing = await this.storage.getAlarm()
+    // Only set (or rewrite) the alarm when it is close to firing — a far-future
+    // alarm already schedules the delete for a quiet key, and rewriting it on
+    // every request would cost a Durable Object state write each time. The
+    // `alarm()` handler re-checks staleness before deleting anything, so
+    // skipping the rewrite here cannot let an active key clear its own state.
+    if (existing !== null && existing > now + windowMs) return
     await this.storage.setAlarm(now + windowMs * CLEANUP_WINDOW_MULTIPLE)
   }
 
   async alarm(): Promise<void> {
+    // Re-check staleness: the alarm may have been left far in the future by a
+    // request that never refreshed it, or fire while the key is still active.
+    // Deleting an active key's state would reset its window — which would
+    // silently double the budget. Only delete when the key has been quiet
+    // for CLEANUP_WINDOW_MULTIPLE windows.
+    const stored = await this.storage.get<StoredState>('state')
+    if (stored && Date.now() - stored.lastActivity < stored.windowMs * CLEANUP_WINDOW_MULTIPLE) {
+      await this.storage.setAlarm(Date.now() + stored.windowMs * CLEANUP_WINDOW_MULTIPLE)
+      return
+    }
     await this.storage.deleteAll()
   }
 }
