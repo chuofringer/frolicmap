@@ -351,6 +351,10 @@ const OSM_UPSERT_EXTRA = [
   'indoor=excluded.indoor',
   'opening_hours=COALESCE(excluded.opening_hours, items.opening_hours)',
   'source_url=excluded.source_url',
+  // Refreshed on every re-import: an OSM park whose playground tag was
+  // removed (or that never had it) gets the new value written, not the stale
+  // one. IMLS/NPS keep the shared COALESCE and can never erase it.
+  'has_playground=excluded.has_playground',
 ]
 
 function buildSql(metro, rows, stats) {
